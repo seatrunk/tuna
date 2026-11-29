@@ -87,9 +87,9 @@ By default, each active spec lives in its own `.agent-ops/<slug>/` folder:
 Runs the full static validation of `SPEC.md` and `tasks.json`. It never stops at the first error: it reports **every** violation found, in deterministic order.
 
 ```bash
-tuna validate --slug tuna-v1
+tuna validate --slug my-feature
 # or with explicit paths:
-tuna validate --spec .agent-ops/tuna-v1/SPEC.md --tasks .agent-ops/tuna-v1/tasks.json
+tuna validate --spec .agent-ops/my-feature/SPEC.md --tasks .agent-ops/my-feature/tasks.json
 ```
 
 **Checks performed:**
@@ -111,7 +111,7 @@ tuna validate --spec .agent-ops/tuna-v1/SPEC.md --tasks .agent-ops/tuna-v1/tasks
 Validates the structure and graph of `tasks.json` (without reading `SPEC.md`) and lists the tasks ready to run right now.
 
 ```bash
-tuna next --slug tuna-v1
+tuna next --slug my-feature
 ```
 
 - `data.ready`: `pending` tasks whose `depends_on` are all `done` and whose `files_scope` does not collide with any task currently `running` or `in_review` (in file order).
@@ -123,7 +123,7 @@ tuna next --slug tuna-v1
 Performs the **atomic claim** of a task (`pending -> running`). It is not idempotent: if two processes race for the same task, only one wins.
 
 ```bash
-tuna start T-01 --slug tuna-v1
+tuna start T-01 --slug my-feature
 ```
 
 Inside the kernel lock, it checks in this order:
@@ -143,13 +143,13 @@ Records the outcome of a run under the kernel lock. Requires **exactly one** of 
 
 ```bash
 # Tests and static review passed; waiting for merge
-tuna record T-01 --review --slug tuna-v1
+tuna record T-01 --review --slug my-feature
 
 # Merged into the main branch
-tuna record T-01 --success --slug tuna-v1
+tuna record T-01 --success --slug my-feature
 
 # Verification, review, or merge failed
-tuna record T-01 --fail --reason "go test ./internal/dag failed in TestCycle" --slug tuna-v1
+tuna record T-01 --fail --reason "go test ./internal/dag failed in TestCycle" --slug my-feature
 ```
 
 The returned `data` is the updated task. For `--fail`, Tuna appends `escalate` last, overriding any extra field of that name in the response only. An omitted `--reason` preserves `last_error`; `--reason ""` writes an empty string. Repeating `--review` on `in_review` or `--success` on `done` succeeds without rewriting the file.
@@ -160,7 +160,7 @@ The returned `data` is the updated task. For `--fail`, Tuna appends `escalate` l
 Returns a consolidated snapshot of the plan (read-only, no `--spec` needed).
 
 ```bash
-tuna status --slug tuna-v1
+tuna status --slug my-feature
 ```
 
 Fields returned in `data`:
@@ -217,7 +217,7 @@ stateDiagram-v2
       "tier": "low",
       "title": "Implement the DAG parser and validator",
       "branch": "feat/t-01-dag",
-      "thread": "t3-019a8f"
+      "thread": "thread-42"
     }
   ]
 }

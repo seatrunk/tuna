@@ -29,7 +29,7 @@ func TestReadHeader(t *testing.T) {
 		{"missing id", "- **Status:** APPROVED", Header{Status: "APPROVED", StatusFound: true}, true, false},
 		{"id after heading", "- **Status:** APPROVED\n## Body\n- **ID:** SPEC-001", Header{Status: "APPROVED", StatusFound: true}, true, false},
 		{"empty file", "", Header{}, false, false},
-		{"crlf", "# SPEC: Tuna v1\r\n- **ID:** SPEC-001\r\n- **Status:** `APPROVED`\r\n- **Aprovado por:** Ricardo em 2026-11-29\r\n\r\n---\r\n\r\n## 1. Objetivo\r\n", Header{Status: "APPROVED", StatusFound: true, ID: "SPEC-001", IDFound: true}, true, true},
+		{"crlf", "# SPEC: Example feature\r\n- **ID:** SPEC-001\r\n- **Status:** `APPROVED`\r\n- **Aprovado por:** Example reviewer em 2000-01-01\r\n\r\n---\r\n\r\n## 1. Objetivo\r\n", Header{Status: "APPROVED", StatusFound: true, ID: "SPEC-001", IDFound: true}, true, true},
 		{"case sensitive status", "- **Status:** approved", Header{Status: "approved", StatusFound: true}, false, false},
 		{"unpaired backtick", "- **Status:** `APPROVED", Header{Status: "`APPROVED", StatusFound: true}, false, false},
 		{"lone backtick", "- **Status:** `", Header{Status: "`", StatusFound: true}, false, false},
