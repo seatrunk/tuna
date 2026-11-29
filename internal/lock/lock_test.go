@@ -134,7 +134,7 @@ func TestContentionAndClose(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("contender modified sentinel")
 	}
-	info, err := os.Stat(path)
+	info, err := l.file.Stat()
 	if err != nil {
 		t.Fatal(err)
 	}

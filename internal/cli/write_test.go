@@ -276,6 +276,9 @@ func TestWriteTransitions(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if !os.SameFile(before, before) {
+					t.Fatal("could not load original file identity")
+				}
 				original, err := os.ReadFile(path)
 				if err != nil {
 					t.Fatal(err)
