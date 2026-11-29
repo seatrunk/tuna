@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Go version
+        run: go version
+      - name: Go vet
+        run: go vet ./...
+      - name: Go tests
+        run: go test -count=1 ./...
+      - name: Build Windows amd64
+        run: go build ./cmd/tuna
+
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Go version
+        run: go version
+      - name: Go formatting
+        run: |
+          gofmt -l .
+          test -z "$(gofmt -l .)"
+      - name: Go vet
+        run: go vet ./...
+      - name: Windows vet
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+      - name: Standard library only
+        run: test "$(go list -m all)" = github.com/seatrunk/tuna
+      - name: Go tests
+        run: go test -count=1 ./...
+      - name: Build Windows amd64
+        run: GOOS=windows GOARCH=amd64 go build ./cmd/tuna
+      - name: Build Linux amd64
+        run: GOOS=linux GOARCH=amd64 go build ./cmd/tuna
+      - name: Error code acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          for code in SPEC_NOT_APPROVED SPEC_ID_MISMATCH MISSING_FIELD DUPLICATE_TASK_ID UNKNOWN_DEPENDENCY INVALID_STATUS INVALID_ATTEMPTS INVALID_MAX_ATTEMPTS INVALID_TIER CYCLE_DETECTED EMPTY_FILES_SCOPE INVALID_PATH SCOPE_COLLISION INVALID_VERIFICATION TASK_NOT_FOUND INVALID_TRANSITION UNMET_DEPENDENCIES LOCK_TIMEOUT; do
+            output=$(go test -count=1 -v -run "^TestErrorCodes/$code$" ./...)
+            printf '%s\n' "$output"
+            grep -q -- "--- PASS: TestErrorCodes/$code " <<< "$output"
+          done
+      - name: TestEscalation
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestEscalation$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestEscalation " <<< "$output"
+      - name: TestRoundTripExtras
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestRoundTripExtras$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestRoundTripExtras " <<< "$output"
+      - name: TestConcurrentStart
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestConcurrentStart$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestConcurrentStart " <<< "$output"
+      - name: TestEnvelope
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestEnvelope$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestEnvelope " <<< "$output"
+      - name: TestStalled
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestStalled$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestStalled " <<< "$output"
+      - name: TestLargePlan
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestLargePlan$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestLargePlan " <<< "$output"
+      - name: TestPaths
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestPaths$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestPaths " <<< "$output"
+      - name: TestCycleTerminates
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestCycleTerminates$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestCycleTerminates " <<< "$output"
+      - name: TestNoLockWithoutTasks
+        shell: bash
+        run: |
+          set -euo pipefail
+          output=$(go test -count=1 -v -run '^TestNoLockWithoutTasks$' ./...)
+          printf '%s\n' "$output"
+          grep -q -- "--- PASS: TestNoLockWithoutTasks " <<< "$output"
