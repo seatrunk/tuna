@@ -24,6 +24,10 @@ type options struct {
 }
 
 func parseOptions(args []string) (options, error) {
+	return parseOptionsWithRoot(args, "")
+}
+
+func parseOptionsWithRoot(args []string, root string) (options, error) {
 	o := options{}
 	values := make(map[string]string)
 	for i := 0; i < len(args); i++ {
@@ -40,7 +44,7 @@ func parseOptions(args []string) (options, error) {
 			}
 			o.kinds = append(o.kinds, name)
 			continue
-		case "--slug", "--spec", "--tasks", "--reason":
+		case "--slug", "--root", "--spec", "--tasks", "--reason":
 		default:
 			return o, fmt.Errorf("unknown flag: %s", name)
 		}
@@ -53,12 +57,24 @@ func parseOptions(args []string) (options, error) {
 		}
 		values[name] = value
 	}
+	if strings.TrimSpace(root) == "" {
+		root = ".agent-ops"
+	}
+	if value, present := values["--root"]; present {
+		if strings.TrimSpace(value) == "" {
+			return o, fmt.Errorf("--root must not be empty")
+		}
+		if _, present := values["--slug"]; !present {
+			return o, fmt.Errorf("--root requires --slug")
+		}
+		root = value
+	}
 	if slug, present := values["--slug"]; present {
 		if !regexp.MustCompile(`^[a-z0-9-]+$`).MatchString(slug) {
 			return o, fmt.Errorf("invalid slug: %q", slug)
 		}
-		o.spec = filepath.FromSlash(".agent-ops/" + slug + "/SPEC.md")
-		o.tasks = filepath.FromSlash(".agent-ops/" + slug + "/tasks.json")
+		o.spec = filepath.Join(root, slug, "SPEC.md")
+		o.tasks = filepath.Join(root, slug, "tasks.json")
 	}
 	if value, present := values["--spec"]; present {
 		o.spec = value
@@ -136,6 +152,7 @@ func readRegular(path string) ([]byte, error) {
 }
 
 func Run(args []string, stdout, stderr io.Writer) int {
+	root := os.Getenv("TUNA_ROOT")
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 2 }
 	if len(args) == 0 {
 		return fail(fmt.Errorf("command is required"))
@@ -146,7 +163,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	default:
 		return fail(fmt.Errorf("unknown command: %s", command))
 	}
-	o, err := parseOptions(args[1:])
+	o, err := parseOptionsWithRoot(args[1:], root)
 	if err != nil {
 		return fail(err)
 	}
