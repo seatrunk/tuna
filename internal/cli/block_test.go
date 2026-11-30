@@ -24,6 +24,9 @@ func TestRecordBlock(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if !os.SameFile(before, before) {
+				t.Fatal("could not load original file identity")
+			}
 			want := 0
 			if status == "done" || status == "missing" {
 				want = 1
