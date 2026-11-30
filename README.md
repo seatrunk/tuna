@@ -73,11 +73,20 @@ By default, each active spec lives in its own `.agent-ops/<slug>/` folder:
     └── tasks.lock   # permanent sentinel, created on demand by start/record
 ```
 
+The root can be an absolute or relative path, including a directory outside the repository:
+
+```bash
+tuna status --slug my-feature --root ../plans
+TUNA_ROOT=/srv/plans tuna next --slug my-feature
+```
+
 ### Flag Precedence
-1. **`--slug <slug>`** (validated against `^[a-z0-9-]+$`): automatically resolves `--spec=.agent-ops/<slug>/SPEC.md` and `--tasks=.agent-ops/<slug>/tasks.json`.
+1. **`--slug <slug>`** (validated against `^[a-z0-9-]+$`): resolves `--spec=<root>/<slug>/SPEC.md` and `--tasks=<root>/<slug>/tasks.json`. For all 5 commands, `--root <dir>` takes precedence over a non-empty, non-whitespace `TUNA_ROOT`, which takes precedence over the default `.agent-ops`.
 2. **`--spec <path>` / `--tasks <path>`**: when passed together with `--slug`, they override only their own path.
-3. **Without `--slug`**: there is no fallback to the root. `--tasks` is required by all 5 commands, and `--spec` is required only by `validate`.
+3. **Without `--slug`**: `TUNA_ROOT` is ignored and `--root` is a usage error (exit `2`); there is no fallback to the root. `--tasks` is required by all 5 commands, and `--spec` is required only by `validate`.
 4. Only `validate` reads `SPEC.md`; `next`, `start`, `record`, and `status` ignore `--spec`.
+
+An empty or whitespace-only `--root` is a usage error (exit `2`). Resolving files under a nonexistent root also returns exit `2`; explicit `--spec` / `--tasks` overrides still take precedence.
 
 ---
 
@@ -139,7 +148,7 @@ On success, it sets `status = "running"`, writes `started_at` in UTC (`RFC3339`)
 ---
 
 ### 4. `tuna record <id>`
-Records the outcome of a run under the kernel lock. Requires **exactly one** of the `--review`, `--success`, or `--fail` flags.
+Records the outcome of a run under the kernel lock. Requires **exactly one** of the `--review`, `--success`, `--fail`, or `--block` flags.
 
 ```bash
 # Tests and static review passed; waiting for merge
@@ -150,9 +159,14 @@ tuna record T-01 --success --slug my-feature
 
 # Verification, review, or merge failed
 tuna record T-01 --fail --reason "go test ./internal/dag failed in TestCycle" --slug my-feature
+
+# Block a task directly
+tuna record T-01 --block --reason "spec contradicts the code" --slug my-feature
 ```
 
-The returned `data` is the updated task. For `--fail`, Tuna appends `escalate` last, overriding any extra field of that name in the response only. An omitted `--reason` preserves `last_error`; `--reason ""` writes an empty string. Repeating `--review` on `in_review` or `--success` on `done` succeeds without rewriting the file.
+The returned `data` is the updated task. For `--fail` and `--block`, Tuna appends `escalate` last, overriding any extra field of that name in the response only. For `--fail`, an omitted `--reason` preserves `last_error`; `--reason ""` writes an empty string. Repeating `--review` on `in_review` or `--success` on `done` succeeds without rewriting the file.
+
+`--block` requires `--reason`: an absent, empty, or whitespace-only reason returns exit `2` before reading `tasks.json` or acquiring the lock. From `pending`, `running`, or `in_review`, it sets `status = "blocked"`, stores the reason unchanged in `blocked_reason`, and removes `started_at`, preserving `attempts`, `tier`, and `last_error`. The returned `data` is the task plus `"escalate": true`; repeating `--block` on `blocked` returns the same escalation without changing the task or rewriting the file. From `done`, it returns `INVALID_TRANSITION` (exit `1`). Blocking does not cascade: dependents remain `pending`, `next` and `start` keep them from running, and `status` lists them in `stalled_tasks`. There is no unblock command.
 
 ---
 
@@ -188,11 +202,16 @@ stateDiagram-v2
 
     running --> blocked: tuna record --fail (attempts >= max_attempts)
     in_review --> blocked: tuna record --fail (attempts >= max_attempts)
+
+    pending --> blocked: tuna record --block
+    running --> blocked: tuna record --block
+    in_review --> blocked: tuna record --block
 ```
 
 ### Circuit Breaker Rules
 - **`tier` escalation on `--fail`:** On each failure, `attempts` goes up by `+1`, `started_at` is cleared, `last_error` receives `--reason` (if given), and the `tier` steps up: `low -> medium -> high` (staying at `high` once at the top).
 - **Block trigger (`escalate: true`):** When `attempts >= max_attempts`, the task moves to `blocked`, gets a `blocked_reason` (the given `--reason` or `"max_attempts reached"`), and returns `data.escalate = true`.
+- **Direct block (`--block`):** From `pending`, `running`, or `in_review`, a required non-blank `--reason` moves the task to `blocked`, stores `blocked_reason` unchanged, and clears `started_at` without changing `attempts`, `tier`, or `last_error`. It returns `data.escalate = true` even when already `blocked` (no rewrite); `done` returns `INVALID_TRANSITION` (exit `1`).
 - **Passive blocking (no cascade):** Tasks that depend on a `blocked` task stay `status: "pending"` in `tasks.json`. `next` and `start` keep them from running until the root task's deadlock is resolved.
 
 ---
@@ -233,7 +252,7 @@ stateDiagram-v2
 ## Concurrency and Kernel Lock
 
 1. Before creating any lock file, `start` and `record` check that `tasks.json` exists and is a readable regular file (avoiding orphan `tasks.lock` files on path errors).
-2. They acquire a non-blocking exclusive lock on the permanent sentinel `.agent-ops/<slug>/tasks.lock` (`os.OpenFile` with `O_CREATE|O_RDWR`, never removed, which rules out TOCTOU races):
+2. They acquire a non-blocking exclusive lock on the permanent sentinel `tasks.lock` alongside the resolved tasks file (`os.OpenFile` with `O_CREATE|O_RDWR`, never removed, which rules out TOCTOU races):
    - **Linux (`//go:build linux`):** `syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)`
    - **Windows (`//go:build windows`):** `LockFileEx` via `kernel32.dll`
 3. They poll every `10 ms` for up to `2 s`; if time runs out, they return exit `1` with `LOCK_TIMEOUT`.
