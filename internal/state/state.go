@@ -15,6 +15,7 @@ const (
 	Review Kind = iota
 	Success
 	Fail
+	Block
 )
 
 type Result struct {
@@ -99,6 +100,19 @@ func Record(p *plan.Plan, id string, kind Kind, reason string, hasReason bool) (
 		}
 		if status == "running" || status == "in_review" {
 			task.SetStatus("done")
+			result.Changed = true
+			return result, nil
+		}
+	case Block:
+		if status == "blocked" {
+			result.Escalate = true
+			return result, nil
+		}
+		if status == "pending" || status == "running" || status == "in_review" {
+			task.SetStatus("blocked")
+			task.SetBlockedReason(reason)
+			task.RemoveStartedAt()
+			result.Escalate = true
 			result.Changed = true
 			return result, nil
 		}
