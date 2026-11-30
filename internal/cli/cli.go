@@ -38,7 +38,7 @@ func parseOptionsWithRoot(args []string, root string) (options, error) {
 		}
 		name, value, equal := strings.Cut(arg, "=")
 		switch name {
-		case "--review", "--success", "--fail":
+		case "--review", "--success", "--fail", "--block":
 			if equal {
 				return o, fmt.Errorf("unexpected value for %s", name)
 			}
@@ -172,7 +172,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			return fail(fmt.Errorf("%s requires exactly one id", command))
 		}
 		if command == "record" && len(o.kinds) != 1 {
-			return fail(fmt.Errorf("record requires exactly one of --review, --success, --fail"))
+			return fail(fmt.Errorf("record requires exactly one of --review, --success, --fail, --block"))
+		}
+		if command == "record" && o.kinds[0] == "--block" && (!o.hasReason || strings.TrimSpace(o.reason) == "") {
+			return fail(fmt.Errorf("--block requires a non-empty --reason"))
 		}
 		if command == "start" && (len(o.kinds) > 0 || o.hasReason) {
 			return fail(fmt.Errorf("record flags require record"))

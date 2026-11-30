@@ -61,7 +61,7 @@ func writeCommand(command string, o options, stdout, stderr io.Writer) int {
 	if command == "start" {
 		task, domain = state.Start(p, o.positionals[0], time.Now().UTC().Truncate(time.Second))
 	} else {
-		kind := map[string]state.Kind{"--review": state.Review, "--success": state.Success, "--fail": state.Fail}[o.kinds[0]]
+		kind := map[string]state.Kind{"--review": state.Review, "--success": state.Success, "--fail": state.Fail, "--block": state.Block}[o.kinds[0]]
 		var r state.Result
 		r, domain = state.Record(p, o.positionals[0], kind, o.reason, o.hasReason)
 		task, changed, escalate = r.Task, r.Changed, r.Escalate
@@ -73,7 +73,7 @@ func writeCommand(command string, o options, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	if command == "record" && o.kinds[0] == "--fail" {
+	if command == "record" && (o.kinds[0] == "--fail" || o.kinds[0] == "--block") {
 		data, err = withEscalate(data, escalate)
 		if err != nil {
 			return fail(err)
