@@ -24,6 +24,22 @@ func rootFixture(t *testing.T, root, status string) string {
 	return path
 }
 
+func rootChdir(t *testing.T, dir string) {
+	t.Helper()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(cwd); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 func TestRoot(t *testing.T) {
 	t.Setenv("TUNA_ROOT", "")
 	for _, source := range []string{"flag_absolute", "environment", "flag_equals", "flag_over_environment", "relative"} {
@@ -49,15 +65,8 @@ func TestRoot(t *testing.T) {
 						t.Setenv("TUNA_ROOT", filepath.Join(t.TempDir(), "missing"))
 						args = append(args, "--root", root)
 					case "relative":
-						cwd, err := os.Getwd()
-						if err != nil {
-							t.Fatal(err)
-						}
-						relative, err := filepath.Rel(cwd, root)
-						if err != nil {
-							t.Fatal(err)
-						}
-						args = append(args, "--root", relative)
+						rootChdir(t, root)
+						args = append(args, "--root", ".")
 					default:
 						args = append(args, "--root", root)
 					}
@@ -164,7 +173,8 @@ func TestRoot(t *testing.T) {
 	})
 	for _, source := range []string{"flag", "environment"} {
 		t.Run("preserve_spaces_"+source, func(t *testing.T) {
-			root := filepath.Join(t.TempDir(), " plans ")
+			rootChdir(t, t.TempDir())
+			root := " plans"
 			rootFixture(t, root, "pending")
 			args := []string{"status", "--slug", "s"}
 			if source == "flag" {
