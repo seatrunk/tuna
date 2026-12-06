@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/seatrunk/tuna/internal/plan"
@@ -15,12 +16,30 @@ import (
 )
 
 type options struct {
-	spec        string
-	tasks       string
-	positionals []string
-	kinds       []string
-	reason      string
-	hasReason   bool
+	spec             string
+	tasks            string
+	positionals      []string
+	kinds            []string
+	reason           string
+	hasReason        bool
+	extraAttempts    int
+	hasExtraAttempts bool
+}
+
+func positiveInt(value string) (int, error) {
+	if value == "" {
+		return 0, fmt.Errorf("empty integer")
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return 0, fmt.Errorf("not a digit: %q", value)
+		}
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("not a positive integer: %q", value)
+	}
+	return n, nil
 }
 
 func parseOptions(args []string) (options, error) {
@@ -38,13 +57,13 @@ func parseOptionsWithRoot(args []string, root string) (options, error) {
 		}
 		name, value, equal := strings.Cut(arg, "=")
 		switch name {
-		case "--review", "--success", "--fail", "--block":
+		case "--review", "--success", "--fail", "--block", "--reopen":
 			if equal {
 				return o, fmt.Errorf("unexpected value for %s", name)
 			}
 			o.kinds = append(o.kinds, name)
 			continue
-		case "--slug", "--root", "--spec", "--tasks", "--reason":
+		case "--slug", "--root", "--spec", "--tasks", "--reason", "--extra-attempts":
 		default:
 			return o, fmt.Errorf("unknown flag: %s", name)
 		}
@@ -54,6 +73,14 @@ func parseOptionsWithRoot(args []string, root string) (options, error) {
 			}
 			i++
 			value = args[i]
+		}
+		if name == "--extra-attempts" {
+			n, err := positiveInt(value)
+			if err != nil {
+				return o, fmt.Errorf("invalid value for %s: %q", name, value)
+			}
+			o.extraAttempts, o.hasExtraAttempts = n, true
+			continue
 		}
 		values[name] = value
 	}
@@ -172,17 +199,20 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			return fail(fmt.Errorf("%s requires exactly one id", command))
 		}
 		if command == "record" && len(o.kinds) != 1 {
-			return fail(fmt.Errorf("record requires exactly one of --review, --success, --fail, --block"))
+			return fail(fmt.Errorf("record requires exactly one of --review, --success, --fail, --block, --reopen"))
 		}
-		if command == "record" && o.kinds[0] == "--block" && (!o.hasReason || strings.TrimSpace(o.reason) == "") {
-			return fail(fmt.Errorf("--block requires a non-empty --reason"))
+		if command == "record" && o.hasExtraAttempts && o.kinds[0] != "--reopen" {
+			return fail(fmt.Errorf("--extra-attempts requires --reopen"))
 		}
-		if command == "start" && (len(o.kinds) > 0 || o.hasReason) {
+		if command == "record" && (o.kinds[0] == "--block" || o.kinds[0] == "--reopen") && (!o.hasReason || strings.TrimSpace(o.reason) == "") {
+			return fail(fmt.Errorf("%s requires a non-empty --reason", o.kinds[0]))
+		}
+		if command == "start" && (len(o.kinds) > 0 || o.hasReason || o.hasExtraAttempts) {
 			return fail(fmt.Errorf("record flags require record"))
 		}
 		return writeCommand(command, o, stdout, stderr)
 	}
-	if len(o.kinds) > 0 || o.hasReason {
+	if len(o.kinds) > 0 || o.hasReason || o.hasExtraAttempts {
 		return fail(fmt.Errorf("record flags require record"))
 	}
 	if len(o.positionals) != 0 {
