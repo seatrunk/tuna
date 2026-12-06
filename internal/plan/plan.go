@@ -32,8 +32,15 @@ type Task struct {
 	raw    json.RawMessage
 }
 
+type ReopenEntry struct {
+	At                    string `json:"at"`
+	Reason                string `json:"reason"`
+	PreviousBlockedReason string `json:"previous_blocked_reason"`
+	ExtraAttempts         int    `json:"extra_attempts"`
+}
+
 var rootOrder = []string{"spec_id", "tasks", "max_attempts"}
-var taskOrder = []string{"id", "depends_on", "files_scope", "verification", "status", "attempts", "tier", "started_at", "last_error", "blocked_reason"}
+var taskOrder = []string{"id", "depends_on", "files_scope", "verification", "status", "attempts", "tier", "started_at", "last_error", "blocked_reason", "max_attempts", "reopen_history"}
 
 func Parse(data []byte) (*Plan, error) {
 	var fields map[string]json.RawMessage
@@ -110,6 +117,10 @@ func inspect(fields map[string]json.RawMessage, name string, root bool) Field {
 			_, offset := stamp.Zone()
 			f.Valid = err == nil && offset == 0
 		}
+	case "max_attempts":
+		f.Valid = integerValue(raw, &n) && n > 0
+	case "reopen_history":
+		f.Valid = objectArray(raw, nil)
 	default:
 		f.Valid = json.Valid(raw)
 	}
@@ -117,6 +128,10 @@ func inspect(fields map[string]json.RawMessage, name string, root bool) Field {
 }
 
 func isArray(raw []byte) bool { raw = bytes.TrimSpace(raw); return len(raw) > 0 && raw[0] == '[' }
+func isObject(raw []byte) bool {
+	raw = bytes.TrimSpace(raw)
+	return len(raw) > 0 && raw[0] == '{' && json.Valid(raw)
+}
 func stringValue(raw []byte, out *string) bool {
 	raw = bytes.TrimSpace(raw)
 	return len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, out) == nil
@@ -141,6 +156,24 @@ func stringArray(raw []byte, out *[]string) bool {
 		result = append(result, s)
 	}
 	*out = result
+	return true
+}
+func objectArray(raw []byte, out *[]json.RawMessage) bool {
+	if !isArray(raw) {
+		return false
+	}
+	var values []json.RawMessage
+	if json.Unmarshal(raw, &values) != nil {
+		return false
+	}
+	for _, value := range values {
+		if !isObject(value) {
+			return false
+		}
+	}
+	if out != nil {
+		*out = values
+	}
 	return true
 }
 func contains(values []string, value string) bool {
@@ -381,6 +414,35 @@ func (t *Task) SetAttempts(value int) { t.set("attempts", value) }
 func (t *Task) SetLastError(value string) { t.set("last_error", value) }
 
 func (t *Task) SetBlockedReason(value string) { t.set("blocked_reason", value) }
+
+func (t *Task) RemoveBlockedReason() { delete(t.fields, "blocked_reason") }
+
+func (t *Task) MaxAttempts(p *Plan) int {
+	if t.Field("max_attempts").Valid {
+		var value int
+		integerValue(t.fields["max_attempts"], &value)
+		return value
+	}
+	if p != nil {
+		return p.MaxAttempts()
+	}
+	return 3
+}
+
+func (t *Task) SetMaxAttempts(value int) { t.set("max_attempts", value) }
+
+func (t *Task) AppendReopenHistory(entry ReopenEntry) error {
+	if t.fields == nil {
+		return fmt.Errorf("task is not an object")
+	}
+	entries := []json.RawMessage{}
+	if raw, present := t.fields["reopen_history"]; present && !objectArray(raw, &entries) {
+		return fmt.Errorf("reopen_history must be an array of objects")
+	}
+	entries = append(entries, encode(entry))
+	t.fields["reopen_history"] = encode(entries)
+	return nil
+}
 
 const (
 	CodeSpecNotApproved     = "SPEC_NOT_APPROVED"
