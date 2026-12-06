@@ -167,7 +167,7 @@ tuna record T-01 --block --reason "spec contradicts the code" --slug my-feature
 tuna record T-01 --reopen --reason "upstream outage resolved" --slug my-feature
 
 # Reopen and grant two additional attempts
-tuna record T-01 --reopen --reason "needs one more attempt" --extra-attempts 2 --slug my-feature
+tuna record T-01 --reopen --reason "needs two more attempts" --extra-attempts 2 --slug my-feature
 ```
 
 The returned `data` is the updated task. For `--fail` and `--block`, Tuna appends `escalate` last, overriding any extra field of that name in the response only. For `--fail`, an omitted `--reason` preserves `last_error`; `--reason ""` writes an empty string. Repeating `--review` on `in_review` or `--success` on `done` succeeds without rewriting the file.
@@ -178,12 +178,14 @@ The returned `data` is the updated task. For `--fail` and `--block`, Tuna append
 
 `--reopen` accepts only `blocked` tasks: `pending`, `running`, `in_review`, and `done` return `INVALID_TRANSITION` (exit `1`) without changing `tasks.json`, and an unknown ID returns `TASK_NOT_FOUND` (exit `1`). On `blocked -> pending`, it sets `status = "pending"`, removes `blocked_reason` and `started_at`, preserves `attempts`, `tier`, `last_error`, and any unknown extra fields, and appends to the end of `reopen_history` an object `{at, reason, previous_blocked_reason, extra_attempts}`: `at` is UTC `RFC3339` truncated to the second, `reason` is preserved without trimming, `previous_blocked_reason` is `""` when absent, and `extra_attempts` is the extra amount actually granted.
 
-The effective limit is `task.max_attempts` when present, otherwise the global `max_attempts`, defaulting to `3`:
+The effective limit is the task's valid `max_attempts` when present (an integer `>= 1`), otherwise the plan's valid global `max_attempts` (an integer `>= 1`), otherwise `3`:
 - with `--extra-attempts` omitted and `attempts >= limit`, it grants `extra_attempts = 1` and sets `task.max_attempts = attempts + 1`;
 - with `--extra-attempts` omitted and `attempts < limit`, it grants `extra_attempts = 0` and neither creates nor changes `task.max_attempts`;
 - with `--extra-attempts N`, it grants `extra_attempts = N` and sets `task.max_attempts = max(limit, attempts) + N`.
 
-The global `max_attempts` at the root of `tasks.json` is never changed. Success returns exit `0` with the updated task in `data` and no `escalate` field. If `reopen_history` already exists in `tasks.json`, it must be a JSON array of objects (preserved across round-trips and later reopens); a malformed `reopen_history` fails with exit `2` without rewriting the file.
+These formulas run in `int` with no overflow check, so the results are exact whenever the sum fits in `int`.
+
+The global `max_attempts` at the root of `tasks.json` is never changed. Success returns exit `0` with the updated task in `data` and never adds an `escalate` field; unlike `--fail` and `--block`, which overwrite `escalate` in the response, `--reopen` preserves a pre-existing unknown `escalate` field of the task as an ordinary extra field. When `record --reopen` appends to the target task's existing `reopen_history`, that value must be a JSON array of objects: a malformed value fails with exit `2` without rewriting `tasks.json`, and existing entries keep their fields, including unknown ones, across round-trips and later reopens.
 
 ---
 
@@ -229,10 +231,10 @@ stateDiagram-v2
 
 ### Circuit Breaker Rules
 - **`tier` escalation on `--fail`:** On each failure, `attempts` goes up by `+1`, `started_at` is cleared, `last_error` receives `--reason` (if given), and the `tier` steps up: `low -> medium -> high` (staying at `high` once at the top).
-- **Block trigger (`escalate: true`):** When `attempts >= max_attempts`, the task moves to `blocked`, gets a `blocked_reason` (the given `--reason` or `"max_attempts reached"`), and returns `data.escalate = true`. The ceiling compared with `attempts` is the task's effective `max_attempts`: `task.max_attempts` when set, otherwise the plan's global `max_attempts`.
+- **Block trigger (`escalate: true`):** When `attempts` reaches the task's effective `max_attempts`, the task moves to `blocked`, gets a `blocked_reason` (the given `--reason` or `"max_attempts reached"`), and returns `data.escalate = true`. The effective `max_attempts` is the task's valid `max_attempts` when present (an integer `>= 1`), otherwise the plan's valid global `max_attempts` (an integer `>= 1`), otherwise `3`.
 - **Direct block (`--block`):** From `pending`, `running`, or `in_review`, a required non-blank `--reason` moves the task to `blocked`, stores `blocked_reason` unchanged, and clears `started_at` without changing `attempts`, `tier`, or `last_error`. It returns `data.escalate = true` even when already `blocked` (no rewrite); `done` returns `INVALID_TRANSITION` (exit `1`).
 - **Passive blocking (no cascade):** Tasks that depend on a `blocked` task stay `status: "pending"` in `tasks.json`. `next` and `start` keep them from running until the root task's deadlock is resolved.
-- **Auditable reopen (`--reopen`):** Moves a `blocked` task to `pending` and records the reason in `reopen_history`. It adjusts only `task.max_attempts`, adding the granted extra attempts without changing `attempts` or the global `max_attempts`. The task leaves `blocked_tasks`, `pending` dependents stop appearing in `stalled_tasks`, and the task shows up again in `next`/`start` once its dependencies are `done`. Failing until the new `task.max_attempts` is reached blocks the task again with `escalate = true`, preserving the whole `reopen_history`.
+- **Auditable reopen (`--reopen`):** Moves a `blocked` task to `pending` and records the reason in `reopen_history`. It never changes `attempts` or the plan's global `max_attempts`, and it creates or updates `task.max_attempts` only when extra attempts are granted: `--extra-attempts` given, or omitted with `attempts >= limit`. With `--extra-attempts` omitted and `attempts < limit`, it grants `0` extra attempts and leaves `task.max_attempts` unchanged. The task leaves `blocked_tasks`, and `stalled_tasks` loses only the entries whose `blocked_by` is the reopened task: a `pending` dependent that still has another blocked transitive ancestor remains listed for that other ancestor. The task shows up again in `next.ready`, and `start` accepts it, only when every `depends_on` entry is `done` and its `files_scope` collides with no active task (`running` or `in_review`). Failing until the task's effective `max_attempts` is reached blocks it again with `escalate = true`, preserving the whole `reopen_history`.
 
 ---
 
