@@ -26,6 +26,8 @@ type options struct {
 	hasExtraAttempts bool
 }
 
+const maxExtraAttempts = 1_000_000
+
 func positiveInt(value string) (int, error) {
 	if value == "" {
 		return 0, fmt.Errorf("empty integer")
@@ -38,6 +40,9 @@ func positiveInt(value string) (int, error) {
 	n, err := strconv.Atoi(value)
 	if err != nil || n < 1 {
 		return 0, fmt.Errorf("not a positive integer: %q", value)
+	}
+	if n > maxExtraAttempts {
+		return 0, fmt.Errorf("integer exceeds %d: %q", maxExtraAttempts, value)
 	}
 	return n, nil
 }

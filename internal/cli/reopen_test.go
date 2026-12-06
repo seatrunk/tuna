@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seatrunk/tuna/internal/lock"
 	"github.com/seatrunk/tuna/internal/plan"
 )
 
@@ -209,12 +210,66 @@ func TestRecordReopen(t *testing.T) {
 		}
 	})
 
+	t.Run("repeated_extra_attempts", func(t *testing.T) {
+		path := fixture(t, "tasks.json", blockedByMaxAttempts())
+		run(t, 0, "record", "A", "--reopen", "--reason", "resolved", "--extra-attempts", "1", "--extra-attempts", "2", "--tasks", path)
+		p := readPlan(t, path)
+		entries := reopenEntries(t, p.Tasks[0])
+		if len(entries) != 1 || entries[0].ExtraAttempts != 2 || p.Tasks[0].Status() != "pending" || p.Tasks[0].MaxAttempts(p) != 4 {
+			t.Fatalf("unexpected repeated extra attempts: %+v", entries)
+		}
+	})
+
+	t.Run("extra_attempts_cap", func(t *testing.T) {
+		path := fixture(t, "tasks.json", blockedByMaxAttempts())
+		run(t, 0, "record", "A", "--reopen", "--reason", "resolved", "--extra-attempts", "1000000", "--tasks", path)
+		p := readPlan(t, path)
+		if p.Tasks[0].Status() != "pending" || p.Tasks[0].MaxAttempts(p) != 1000002 {
+			t.Fatalf("unexpected capped task: %s", p.Tasks[0].Field("max_attempts").Raw)
+		}
+	})
+
+	t.Run("root_slug", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "demo")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "tasks.json")
+		if err := os.WriteFile(path, []byte(blockedByMaxAttempts()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		run(t, 0, "record", "A", "--reopen", "--reason", "resolved", "--root", root, "--slug", "demo")
+		p := readPlan(t, path)
+		if p.Tasks[0].Status() != "pending" || p.Tasks[0].MaxAttempts(p) != 3 {
+			t.Fatalf("unexpected root/slug task: %s", p.Tasks[0].Field("max_attempts").Raw)
+		}
+	})
+
+	t.Run("env_root_slug", func(t *testing.T) {
+		root := t.TempDir()
+		dir := filepath.Join(root, "demo")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "tasks.json")
+		if err := os.WriteFile(path, []byte(blockedByMaxAttempts()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TUNA_ROOT", root)
+		run(t, 0, "record", "A", "--reopen", "--reason", "resolved", "--slug", "demo")
+		p := readPlan(t, path)
+		if p.Tasks[0].Status() != "pending" || p.Tasks[0].MaxAttempts(p) != 3 {
+			t.Fatalf("unexpected env root task: %s", p.Tasks[0].Field("max_attempts").Raw)
+		}
+	})
+
 	for _, status := range []string{"pending", "running", "in_review", "done"} {
 		t.Run("invalid_transition/"+status, func(t *testing.T) {
 			doc := document(task("A", status))
 			path := fixture(t, "tasks.json", doc)
-			before, err := os.Stat(path)
-			if err != nil {
+			link := filepath.Join(filepath.Dir(path), "previous.json")
+			if err := os.Link(path, link); err != nil {
 				t.Fatal(err)
 			}
 			assertCode(t, run(t, 1, "record", "A", "--reopen", "--reason", "resolved", "--tasks", path), "INVALID_TRANSITION")
@@ -222,8 +277,12 @@ func TestRecordReopen(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			pinned, err := os.Stat(link)
+			if err != nil {
+				t.Fatal(err)
+			}
 			raw, err := os.ReadFile(path)
-			if err != nil || string(raw) != doc || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+			if err != nil || string(raw) != doc || !os.SameFile(pinned, after) {
 				t.Fatalf("failed transition rewrote file: %s, %v", raw, err)
 			}
 		})
@@ -232,8 +291,8 @@ func TestRecordReopen(t *testing.T) {
 	t.Run("not_found", func(t *testing.T) {
 		doc := document(task("A", "blocked"))
 		path := fixture(t, "tasks.json", doc)
-		before, err := os.Stat(path)
-		if err != nil {
+		link := filepath.Join(filepath.Dir(path), "previous.json")
+		if err := os.Link(path, link); err != nil {
 			t.Fatal(err)
 		}
 		assertCode(t, run(t, 1, "record", "absent", "--reopen", "--reason", "resolved", "--tasks", path), "TASK_NOT_FOUND")
@@ -241,8 +300,12 @@ func TestRecordReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		pinned, err := os.Stat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
 		raw, err := os.ReadFile(path)
-		if err != nil || string(raw) != doc || !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		if err != nil || string(raw) != doc || !os.SameFile(pinned, after) {
 			t.Fatalf("missing task rewrote file: %s, %v", raw, err)
 		}
 	})
@@ -258,8 +321,16 @@ func TestRecordReopen(t *testing.T) {
 		if err != nil || string(raw) != doc {
 			t.Fatalf("invalid history rewrote file: %s, %v", raw, err)
 		}
-		if _, err := os.Stat(filepath.Join(filepath.Dir(path), "tasks.lock")); err != nil {
-			t.Fatalf("expected lock cleanup: %v", err)
+		lockPath := filepath.Join(filepath.Dir(path), "tasks.lock")
+		if _, err := os.Stat(lockPath); err != nil {
+			t.Fatalf("expected lock file: %v", err)
+		}
+		guard, err := lock.Acquire(lockPath)
+		if err != nil {
+			t.Fatalf("expected lock release: %v", err)
+		}
+		if err := guard.Close(); err != nil {
+			t.Fatal(err)
 		}
 	})
 }
@@ -288,6 +359,12 @@ func TestRecordReopenUsage(t *testing.T) {
 			{"extra_text_equals", []string{"--reopen", "--reason", "reason", "--extra-attempts=abc"}},
 			{"extra_empty_equals", []string{"--reopen", "--reason", "reason", "--extra-attempts="}},
 			{"extra_fraction", []string{"--reopen", "--reason", "reason", "--extra-attempts", "1.5"}},
+			{"extra_plus", []string{"--reopen", "--reason", "reason", "--extra-attempts", "+1"}},
+			{"extra_plus_equals", []string{"--reopen", "--reason", "reason", "--extra-attempts=+1"}},
+			{"extra_above_cap", []string{"--reopen", "--reason", "reason", "--extra-attempts", "1000001"}},
+			{"extra_max_int64", []string{"--reopen", "--reason", "reason", "--extra-attempts", "9223372036854775807"}},
+			{"extra_overflow", []string{"--reopen", "--reason", "reason", "--extra-attempts", "99999999999999999999"}},
+			{"extra_repeat_invalid", []string{"--reopen", "--reason", "reason", "--extra-attempts", "1", "--extra-attempts", "x"}},
 			{"extra_missing", []string{"--reopen", "--reason", "reason", "--extra-attempts"}},
 			{"extra_before_tasks", []string{"--reopen", "--reason", "reason", "--extra-attempts"}},
 			{"extra_fail", []string{"--fail", "--extra-attempts", "1"}},
