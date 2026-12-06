@@ -109,7 +109,7 @@ func TestRecordReopen(t *testing.T) {
 			t.Fatal(err)
 		}
 		if os.SameFile(before, after) {
-			t.Fatal("write did not replace file atomically")
+			t.Fatalf("write did not replace file atomically: %#v %#v", before, after)
 		}
 		leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
 		if err != nil || len(leftovers) != 0 {
