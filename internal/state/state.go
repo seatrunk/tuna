@@ -130,7 +130,7 @@ func Record(p *plan.Plan, id string, kind Kind, reason string, hasReason bool) (
 			if hasReason {
 				task.SetLastError(reason)
 			}
-			result.Escalate = attempts >= p.MaxAttempts()
+			result.Escalate = attempts >= task.MaxAttempts(p)
 			if result.Escalate {
 				task.SetStatus("blocked")
 				blockedReason := "max_attempts reached"
@@ -146,4 +146,52 @@ func Record(p *plan.Plan, id string, kind Kind, reason string, hasReason bool) (
 		}
 	}
 	return Result{}, failure(plan.CodeInvalidTransition, id, fmt.Sprintf("cannot record kind %d from status %q", kind, status))
+}
+
+func Reopen(p *plan.Plan, id, reason string, extraAttempts int, hasExtra bool, now time.Time) (Result, *plan.Error, error) {
+	task := find(p, id)
+	if task == nil {
+		return Result{}, failure(plan.CodeTaskNotFound, id, "not found"), nil
+	}
+	status := task.Status()
+	if status != "blocked" {
+		return Result{}, failure(plan.CodeInvalidTransition, id, fmt.Sprintf("cannot reopen from status %q", status)), nil
+	}
+	limit := task.MaxAttempts(p)
+	attempts := task.Attempts()
+	extra := 0
+	newMax := 0
+	updateMax := false
+	if !hasExtra {
+		if attempts >= limit {
+			extra = 1
+			newMax = attempts + 1
+			updateMax = true
+		}
+	} else {
+		extra = extraAttempts
+		base := limit
+		if attempts > base {
+			base = attempts
+		}
+		newMax = base + extra
+		updateMax = true
+	}
+	prevBlocked := task.BlockedReason()
+	entry := plan.ReopenEntry{
+		At:                    now.UTC().Truncate(time.Second).Format(time.RFC3339),
+		Reason:                reason,
+		PreviousBlockedReason: prevBlocked,
+		ExtraAttempts:         extra,
+	}
+	if err := task.AppendReopenHistory(entry); err != nil {
+		return Result{}, nil, err
+	}
+	task.SetStatus("pending")
+	task.RemoveBlockedReason()
+	task.RemoveStartedAt()
+	if updateMax {
+		task.SetMaxAttempts(newMax)
+	}
+	return Result{Task: task, Changed: true, Escalate: false}, nil, nil
 }
