@@ -103,7 +103,7 @@ tuna validate --spec .agent-ops/my-feature/SPEC.md --tasks .agent-ops/my-feature
 
 **Checks performed:**
 - **SPEC header:** Reads only the lines before the first `## ` and requires `- **Status:** APPROVED` (backticks optional) and `- **ID:** <value>` matching the `spec_id` in `tasks.json`.
-- **Structural integrity:** Required, unique IDs; `depends_on` pointing to existing IDs; a valid `status`; `attempts >= 0`; `max_attempts >= 1`; and `tier` in `{low, medium, high}`.
+- **Structural integrity:** Required, unique IDs; `depends_on` pointing to existing IDs; a valid `status`; `attempts >= 0`; `max_attempts >= 1` at the root and, when present, in the optional per-task `max_attempts` (emitting `INVALID_MAX_ATTEMPTS` with the `task_id` for a task-level value); and `tier` in `{low, medium, high}`.
 - **Cycle detection:** Rejects any cycle in `depends_on` (including self-dependency) and reports the cycle path.
 - **`files_scope` normalization:** Normalizes paths with `path.Clean` (always `/`), keeps the trailing `/` for directories, and rejects absolute paths, `..`, `:`, `\`, and globs (`*`, `?`, `[`).
 - **Scope collision between parallel tasks:** For every pair `(A, B)` with `status != "done"` and no transitive ancestry relation in the DAG, fails if the paths are equal or if one directory is a prefix of the other.
@@ -148,7 +148,7 @@ On success, it sets `status = "running"`, writes `started_at` in UTC (`RFC3339`)
 ---
 
 ### 4. `tuna record <id>`
-Records the outcome of a run under the kernel lock. Requires **exactly one** of the `--review`, `--success`, `--fail`, or `--block` flags.
+Records the outcome of a run under the kernel lock. Requires **exactly one** of the `--review`, `--success`, `--fail`, `--block`, or `--reopen` flags.
 
 ```bash
 # Tests and static review passed; waiting for merge
@@ -162,11 +162,28 @@ tuna record T-01 --fail --reason "go test ./internal/dag failed in TestCycle" --
 
 # Block a task directly
 tuna record T-01 --block --reason "spec contradicts the code" --slug my-feature
+
+# Reopen a blocked task with an audit reason
+tuna record T-01 --reopen --reason "upstream outage resolved" --slug my-feature
+
+# Reopen and grant two additional attempts
+tuna record T-01 --reopen --reason "needs one more attempt" --extra-attempts 2 --slug my-feature
 ```
 
 The returned `data` is the updated task. For `--fail` and `--block`, Tuna appends `escalate` last, overriding any extra field of that name in the response only. For `--fail`, an omitted `--reason` preserves `last_error`; `--reason ""` writes an empty string. Repeating `--review` on `in_review` or `--success` on `done` succeeds without rewriting the file.
 
-`--block` requires `--reason`: an absent, empty, or whitespace-only reason returns exit `2` before reading `tasks.json` or acquiring the lock. From `pending`, `running`, or `in_review`, it sets `status = "blocked"`, stores the reason unchanged in `blocked_reason`, and removes `started_at`, preserving `attempts`, `tier`, and `last_error`. The returned `data` is the task plus `"escalate": true`; repeating `--block` on `blocked` returns the same escalation without changing the task or rewriting the file. From `done`, it returns `INVALID_TRANSITION` (exit `1`). Blocking does not cascade: dependents remain `pending`, `next` and `start` keep them from running, and `status` lists them in `stalled_tasks`. There is no unblock command.
+`--block` requires `--reason`: an absent, empty, or whitespace-only reason returns exit `2` before reading `tasks.json` or acquiring the lock. From `pending`, `running`, or `in_review`, it sets `status = "blocked"`, stores the reason unchanged in `blocked_reason`, and removes `started_at`, preserving `attempts`, `tier`, and `last_error`. The returned `data` is the task plus `"escalate": true`; repeating `--block` on `blocked` returns the same escalation without changing the task or rewriting the file. From `done`, it returns `INVALID_TRANSITION` (exit `1`). Blocking does not cascade: dependents remain `pending`, `next` and `start` keep them from running, and `status` lists them in `stalled_tasks`. There is no separate unblock command; a `blocked` task can only move forward through the auditable reopen (`--reopen`).
+
+`--reopen` requires a non-empty `--reason` (not only whitespace). `--extra-attempts <N>` is optional and exclusive to `record --reopen`: `N` must be a positive integer written with digits only, between `1` and `1_000_000`, and both `--extra-attempts 1` and `--extra-attempts=2` are accepted. Usage or flag-validation errors return exit `2` with empty `stdout` and plain-text `stderr` before `tasks.json` is read or `tasks.lock` is acquired.
+
+`--reopen` accepts only `blocked` tasks: `pending`, `running`, `in_review`, and `done` return `INVALID_TRANSITION` (exit `1`) without changing `tasks.json`, and an unknown ID returns `TASK_NOT_FOUND` (exit `1`). On `blocked -> pending`, it sets `status = "pending"`, removes `blocked_reason` and `started_at`, preserves `attempts`, `tier`, `last_error`, and any unknown extra fields, and appends to the end of `reopen_history` an object `{at, reason, previous_blocked_reason, extra_attempts}`: `at` is UTC `RFC3339` truncated to the second, `reason` is preserved without trimming, `previous_blocked_reason` is `""` when absent, and `extra_attempts` is the extra amount actually granted.
+
+The effective limit is `task.max_attempts` when present, otherwise the global `max_attempts`, defaulting to `3`:
+- with `--extra-attempts` omitted and `attempts >= limit`, it grants `extra_attempts = 1` and sets `task.max_attempts = attempts + 1`;
+- with `--extra-attempts` omitted and `attempts < limit`, it grants `extra_attempts = 0` and neither creates nor changes `task.max_attempts`;
+- with `--extra-attempts N`, it grants `extra_attempts = N` and sets `task.max_attempts = max(limit, attempts) + N`.
+
+The global `max_attempts` at the root of `tasks.json` is never changed. Success returns exit `0` with the updated task in `data` and no `escalate` field. If `reopen_history` already exists in `tasks.json`, it must be a JSON array of objects (preserved across round-trips and later reopens); a malformed `reopen_history` fails with exit `2` without rewriting the file.
 
 ---
 
@@ -206,13 +223,16 @@ stateDiagram-v2
     pending --> blocked: tuna record --block
     running --> blocked: tuna record --block
     in_review --> blocked: tuna record --block
+
+    blocked --> pending: tuna record --reopen
 ```
 
 ### Circuit Breaker Rules
 - **`tier` escalation on `--fail`:** On each failure, `attempts` goes up by `+1`, `started_at` is cleared, `last_error` receives `--reason` (if given), and the `tier` steps up: `low -> medium -> high` (staying at `high` once at the top).
-- **Block trigger (`escalate: true`):** When `attempts >= max_attempts`, the task moves to `blocked`, gets a `blocked_reason` (the given `--reason` or `"max_attempts reached"`), and returns `data.escalate = true`.
+- **Block trigger (`escalate: true`):** When `attempts >= max_attempts`, the task moves to `blocked`, gets a `blocked_reason` (the given `--reason` or `"max_attempts reached"`), and returns `data.escalate = true`. The ceiling compared with `attempts` is the task's effective `max_attempts`: `task.max_attempts` when set, otherwise the plan's global `max_attempts`.
 - **Direct block (`--block`):** From `pending`, `running`, or `in_review`, a required non-blank `--reason` moves the task to `blocked`, stores `blocked_reason` unchanged, and clears `started_at` without changing `attempts`, `tier`, or `last_error`. It returns `data.escalate = true` even when already `blocked` (no rewrite); `done` returns `INVALID_TRANSITION` (exit `1`).
 - **Passive blocking (no cascade):** Tasks that depend on a `blocked` task stay `status: "pending"` in `tasks.json`. `next` and `start` keep them from running until the root task's deadlock is resolved.
+- **Auditable reopen (`--reopen`):** Moves a `blocked` task to `pending` and records the reason in `reopen_history`. It adjusts only `task.max_attempts`, adding the granted extra attempts without changing `attempts` or the global `max_attempts`. The task leaves `blocked_tasks`, `pending` dependents stop appearing in `stalled_tasks`, and the task shows up again in `next`/`start` once its dependencies are `done`. Failing until the new `task.max_attempts` is reached blocks the task again with `escalate = true`, preserving the whole `reopen_history`.
 
 ---
 
@@ -244,8 +264,10 @@ stateDiagram-v2
 
 ### Serialization Rules and Optional Fields
 - **Read defaults:** An omitted `max_attempts` means `3`; an omitted `attempts` means `0`; an omitted or `null` `depends_on` means `[]`. Omitted optional fields stay omitted on rewrite until Tuna changes their values.
+- **Per-task `max_attempts`:** Optional integer `>= 1` that overrides the global `max_attempts` for that task only; the root value is never changed by this override.
+- **`reopen_history`:** Optional array of `{at, reason, previous_blocked_reason, extra_attempts}` objects appended by `record --reopen`, preserved across rewrites and later reopens.
 - **Extra field preservation:** Any field outside Tuna's schema (`title`, `thread`, `branch`, `pr`, `sha`, `covers`, etc.) is kept intact as `json.RawMessage`, preserving arbitrary numeric precision and nested structure.
-- **Canonical formatting:** 2-space indentation, known keys in schema order followed by unknown keys in alphabetical order, and a trailing `\n`.
+- **Canonical formatting:** 2-space indentation, known task keys in this schema order — `id`, `depends_on`, `files_scope`, `verification`, `status`, `attempts`, `tier`, `started_at`, `last_error`, `blocked_reason`, `max_attempts`, `reopen_history` — followed by unknown keys in alphabetical order, and a trailing `\n`.
 
 ---
 
@@ -295,7 +317,7 @@ stateDiagram-v2
 | `UNKNOWN_DEPENDENCY` | `validate`, `next`, `status` | `depends_on` references a nonexistent `id` |
 | `INVALID_STATUS` | `validate`, `next`, `status` | `status` outside `{pending, running, in_review, done, blocked}` |
 | `INVALID_ATTEMPTS` | `validate`, `next`, `status` | `attempts` not an integer or `< 0` |
-| `INVALID_MAX_ATTEMPTS` | `validate`, `next`, `status` | `max_attempts` present with a value `< 1` |
+| `INVALID_MAX_ATTEMPTS` | `validate`, `next`, `status` | `max_attempts` present at the root or on a task with a non-integer or `< 1` value |
 | `INVALID_TIER` | `validate`, `next`, `status` | `tier` missing or outside `{low, medium, high}` |
 | `CYCLE_DETECTED` | `validate`, `next`, `status` | Cycle found in the `depends_on` graph |
 | `EMPTY_FILES_SCOPE` | `validate`, `next`, `status` | Empty `files_scope` |
@@ -314,7 +336,7 @@ stateDiagram-v2
 - Network calls, LLM integration, cost calculation, or model mapping.
 - Actually running the `verification` commands.
 - Wildcard/glob support in `files_scope`.
-- `unblock`, `reset`, or manual task-editing commands.
+- Non-auditable task recovery: `unblock` without a reason, arbitrary `reset`, and manual task editing. Auditable reopening with a reason is available through `record --reopen`.
 - Automatic generation or reordering of `tasks.json`.
 
 ---
