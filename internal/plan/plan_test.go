@@ -196,7 +196,7 @@ func TestTolerantFields(t *testing.T) {
 	}
 }
 func TestValidFields(t *testing.T) {
-	p := mustParse(t, `{"spec_id":"S","tasks":[{"id":"a","depends_on":null,"files_scope":["a"],"verification":"check","status":"pending","attempts":0,"tier":"low","started_at":"2026-11-29T00:00:00Z","last_error":"","blocked_reason":""}],"max_attempts":3}`)
+	p := mustParse(t, `{"spec_id":"S","tasks":[{"id":"a","depends_on":null,"files_scope":["a"],"verification":"check","status":"pending","attempts":0,"tier":"low","started_at":"2026-11-29T00:00:00Z","last_error":"","blocked_reason":"","max_attempts":1,"reopen_history":[]}],"max_attempts":3}`)
 	for _, name := range rootOrder {
 		if !p.Field(name).Valid {
 			t.Fatal(name)
@@ -456,5 +456,258 @@ func TestDuplicateKeysLastValueWins(t *testing.T) {
 	p := mustParse(t, `{"x":1,"x":2,"tasks":[{"id":"a","id":"b","x":1,"x":2}]}`)
 	if got := string(compact(t, mustMarshal(t, p))); got != `{"tasks":[{"id":"b","x":2}],"x":2}` {
 		t.Fatal(got)
+	}
+}
+
+func TestTaskMaxAttemptsEffective(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		task         string
+		plan         string
+		wantWithPlan int
+		wantNilPlan  int
+	}{
+		{"task_overrides_plan", `,"max_attempts":7`, `,"max_attempts":5`, 7, 7},
+		{"task_absent_uses_plan", ``, `,"max_attempts":5`, 5, 3},
+		{"task_zero_uses_plan", `,"max_attempts":0`, `,"max_attempts":5`, 5, 3},
+		{"task_negative_uses_plan", `,"max_attempts":-2`, `,"max_attempts":5`, 5, 3},
+		{"task_float_uses_plan", `,"max_attempts":1.5`, `,"max_attempts":2`, 2, 3},
+		{"task_string_uses_plan", `,"max_attempts":"9"`, `,"max_attempts":2`, 2, 3},
+		{"task_boolean_defaults", `,"max_attempts":true`, ``, 3, 3},
+		{"task_null_defaults", `,"max_attempts":null`, ``, 3, 3},
+		{"task_only_without_plan", `,"max_attempts":4`, ``, 4, 4},
+		{"nothing_set", ``, ``, 3, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := mustParse(t, `{"spec_id":"S"`+tc.plan+`,"tasks":[{"id":"a"`+tc.task+`}]}`)
+			if got := p.Tasks[0].MaxAttempts(p); got != tc.wantWithPlan {
+				t.Fatalf("with plan: got %d want %d", got, tc.wantWithPlan)
+			}
+			if got := p.Tasks[0].MaxAttempts(nil); got != tc.wantNilPlan {
+				t.Fatalf("nil plan: got %d want %d", got, tc.wantNilPlan)
+			}
+		})
+	}
+}
+
+func TestTaskMaxAttemptsField(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		value int
+	}{
+		{"1", 1}, {"3", 3}, {"10", 10},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			p := mustParse(t, `{"tasks":[{"id":"a","max_attempts":`+tc.raw+`}]}`)
+			field := p.Tasks[0].Field("max_attempts")
+			if !field.Present || !field.Valid || string(field.Raw) != tc.raw {
+				t.Fatalf("%+v", field)
+			}
+			if got := p.Tasks[0].MaxAttempts(nil); got != tc.value {
+				t.Fatalf("got %d want %d", got, tc.value)
+			}
+			if got := string(compact(t, mustMarshal(t, p))); got != `{"tasks":[{"id":"a","max_attempts":`+tc.raw+`}]}` {
+				t.Fatalf("got %s", got)
+			}
+		})
+	}
+	for _, raw := range []string{"0", "-1", "1.5", `"1"`, "null", "true"} {
+		t.Run(raw, func(t *testing.T) {
+			p := mustParse(t, `{"tasks":[{"id":"a","max_attempts":`+raw+`}]}`)
+			field := p.Tasks[0].Field("max_attempts")
+			if !field.Present || field.Valid || string(field.Raw) != raw {
+				t.Fatalf("%+v", field)
+			}
+			if got := p.Tasks[0].MaxAttempts(nil); got != 3 {
+				t.Fatalf("nil plan: got %d want 3", got)
+			}
+			if got := p.Tasks[0].MaxAttempts(p); got != 3 {
+				t.Fatalf("empty plan: got %d want 3", got)
+			}
+			if got := string(compact(t, mustMarshal(t, p))); got != `{"tasks":[{"id":"a","max_attempts":`+raw+`}]}` {
+				t.Fatalf("invalid value changed: %s", got)
+			}
+		})
+	}
+}
+
+func TestReopenHistoryField(t *testing.T) {
+	for _, raw := range []string{
+		"[]",
+		"[{}]",
+		`[{"at":"2026-11-29T00:00:00Z","reason":"r","previous_blocked_reason":"p","extra_attempts":2}]`,
+		`[{"a":{}},{"b":[1,null]}]`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			p := mustParse(t, `{"tasks":[{"id":"a","reopen_history":`+raw+`}]}`)
+			field := p.Tasks[0].Field("reopen_history")
+			if !field.Present || !field.Valid || string(field.Raw) != raw {
+				t.Fatalf("%+v", field)
+			}
+			if got := string(compact(t, mustMarshal(t, p))); got != `{"tasks":[{"id":"a","reopen_history":`+raw+`}]}` {
+				t.Fatalf("got %s", got)
+			}
+		})
+	}
+	for _, raw := range []string{"null", "{}", "[1]", "[null]", `["x"]`, "[[]]", "true"} {
+		t.Run(raw, func(t *testing.T) {
+			p := mustParse(t, `{"tasks":[{"id":"a","reopen_history":`+raw+`}]}`)
+			field := p.Tasks[0].Field("reopen_history")
+			if !field.Present || field.Valid || string(field.Raw) != raw {
+				t.Fatalf("%+v", field)
+			}
+			if got := string(compact(t, mustMarshal(t, p))); got != `{"tasks":[{"id":"a","reopen_history":`+raw+`}]}` {
+				t.Fatalf("invalid value changed: %s", got)
+			}
+		})
+	}
+	absent := mustParse(t, `{"tasks":[{"id":"a"}]}`).Tasks[0].Field("reopen_history")
+	if absent.Present || absent.Valid {
+		t.Fatalf("%+v", absent)
+	}
+}
+
+func TestSetMaxAttemptsAndRemoveBlockedReason(t *testing.T) {
+	p := mustParse(t, `{"tasks":[{"id":"a","blocked_reason":"old","max_attempts":2}]}`)
+	task := p.Tasks[0]
+	task.SetMaxAttempts(9)
+	field := task.Field("max_attempts")
+	if !field.Valid || string(field.Raw) != "9" || task.MaxAttempts(nil) != 9 {
+		t.Fatalf("%+v", field)
+	}
+	task.RemoveBlockedReason()
+	if task.Field("blocked_reason").Present || task.BlockedReason() != "" {
+		t.Fatal("blocked_reason not removed")
+	}
+	task.RemoveBlockedReason()
+	if task.Field("blocked_reason").Present {
+		t.Fatal("second removal changed state")
+	}
+	want := `{"tasks":[{"id":"a","max_attempts":9}]}`
+	if got := string(compact(t, mustMarshal(t, p))); got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+	if mustParse(t, string(mustMarshal(t, p))).Tasks[0].Field("blocked_reason").Present {
+		t.Fatal("blocked_reason returned after round trip")
+	}
+	plain := mustParse(t, `{"tasks":[{"id":"a"}]}`).Tasks[0]
+	plain.RemoveBlockedReason()
+	if plain.Field("blocked_reason").Present || !plain.IsObject() {
+		t.Fatal("removal of absent field changed the task")
+	}
+	nonObject := mustParse(t, `{"tasks":[null,3,[],"text",false]}`)
+	for _, entry := range nonObject.Tasks {
+		entry.SetMaxAttempts(4)
+		entry.RemoveBlockedReason()
+		if entry.IsObject() {
+			t.Fatal("setter converted non-object")
+		}
+	}
+	if got := string(compact(t, mustMarshal(t, nonObject))); got != `{"tasks":[null,3,[],"text",false]}` {
+		t.Fatalf("non-object tasks changed: %s", got)
+	}
+}
+
+func TestAppendReopenHistory(t *testing.T) {
+	first := ReopenEntry{At: "2026-11-29T00:00:00Z", Reason: "retry <1> & 2 > 0", PreviousBlockedReason: "old <reason>", ExtraAttempts: 1}
+	second := ReopenEntry{At: "2026-11-30T00:00:00Z", Reason: "again", PreviousBlockedReason: "retry <1> & 2 > 0", ExtraAttempts: 2}
+	p := mustParse(t, `{"tasks":[{"id":"a"}]}`)
+	task := p.Tasks[0]
+	if err := task.AppendReopenHistory(first); err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"at":"2026-11-29T00:00:00Z","reason":"retry <1> & 2 > 0","previous_blocked_reason":"old <reason>","extra_attempts":1}]`
+	if got := string(task.Field("reopen_history").Raw); got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+	if !task.Field("reopen_history").Valid {
+		t.Fatal("created reopen_history is invalid")
+	}
+	if err := task.AppendReopenHistory(second); err != nil {
+		t.Fatal(err)
+	}
+	var entries []ReopenEntry
+	if err := json.Unmarshal(task.Field("reopen_history").Raw, &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 || entries[0] != first || entries[1] != second {
+		t.Fatalf("%+v", entries)
+	}
+	planned := mustParse(t, `{"tasks":[{"id":"a","reopen_history":[{"at":"x","custom":{"a":1},"extra_attempts":2}]}]}`)
+	if err := planned.Tasks[0].AppendReopenHistory(second); err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix := `[{"at":"x","custom":{"a":1},"extra_attempts":2},{"at":"2026-11-30T00:00:00Z"`
+	got := string(planned.Tasks[0].Field("reopen_history").Raw)
+	if !bytes.HasPrefix([]byte(got), []byte(wantPrefix)) {
+		t.Fatalf("previous entry changed: %s", got)
+	}
+	if !bytes.HasSuffix([]byte(got), []byte(`"extra_attempts":2}]`)) || bytes.Count([]byte(got), []byte(`"at"`)) != 2 {
+		t.Fatalf("appended entry missing: %s", got)
+	}
+	for _, raw := range []string{"null", "{}", "[1]", "[null]", `["x"]`, "[[]]", "true"} {
+		invalid := mustParse(t, `{"tasks":[{"id":"a","reopen_history":`+raw+`}]}`)
+		if err := invalid.Tasks[0].AppendReopenHistory(first); err == nil {
+			t.Fatalf("%s: append accepted non array of objects", raw)
+		}
+		if got := string(invalid.Tasks[0].Field("reopen_history").Raw); got != raw {
+			t.Fatalf("%s: failed append changed field to %s", raw, got)
+		}
+	}
+	nonObject := mustParse(t, `{"tasks":[null,3,"text"]}`)
+	for _, entry := range nonObject.Tasks {
+		if err := entry.AppendReopenHistory(first); err == nil {
+			t.Fatal("append accepted non-object task")
+		}
+	}
+	if got := string(compact(t, mustMarshal(t, nonObject))); got != `{"tasks":[null,3,"text"]}` {
+		t.Fatalf("non-object tasks changed: %s", got)
+	}
+	data := mustMarshal(t, p)
+	if bytes.Contains(data, []byte("\\u003")) || bytes.Contains(data, []byte("\\u0026")) || bytes.Contains(data, []byte("\\u003e")) {
+		t.Fatalf("HTML escaped: %s", data)
+	}
+	if !bytes.Contains(data, []byte("retry <1> & 2 > 0")) || !bytes.Contains(data, []byte("old <reason>")) {
+		t.Fatalf("literal characters lost: %s", data)
+	}
+	reparsed := mustParse(t, string(data)).Tasks[0]
+	wantFinal := string(compact(t, task.Field("reopen_history").Raw))
+	if got := string(compact(t, reparsed.Field("reopen_history").Raw)); got != wantFinal {
+		t.Fatalf("round trip changed reopen_history: %s", got)
+	}
+}
+
+func TestReopenSchemaRoundTrip(t *testing.T) {
+	p := mustParse(t, `{"spec_id":"S","max_attempts":2,"tasks":[{"z_extra":"<>&","id":"a","reopen_history":[{"at":"2026-11-29T00:00:00Z","reason":"r < 1 & x > 0","previous_blocked_reason":"old","extra_attempts":1,"custom":true}],"max_attempts":5,"status":"pending","files_scope":["x"],"verification":"check"}]}`)
+	first := mustMarshal(t, p)
+	want := `{"spec_id":"S","tasks":[{"id":"a","files_scope":["x"],"verification":"check","status":"pending","max_attempts":5,"reopen_history":[{"at":"2026-11-29T00:00:00Z","reason":"r < 1 & x > 0","previous_blocked_reason":"old","extra_attempts":1,"custom":true}],"z_extra":"<>&"}],"max_attempts":2}`
+	if got := string(compact(t, first)); got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+	after := mustParse(t, string(first))
+	if got := mustMarshal(t, after); !bytes.Equal(got, first) {
+		t.Fatalf("round trip changed formatting:\n%s\n%s", got, first)
+	}
+	task := after.Tasks[0]
+	if task.MaxAttempts(after) != 5 || task.MaxAttempts(nil) != 5 {
+		t.Fatalf("task max_attempts: %d %d", task.MaxAttempts(after), task.MaxAttempts(nil))
+	}
+	var entries []ReopenEntry
+	if err := json.Unmarshal(task.Field("reopen_history").Raw, &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].ExtraAttempts != 1 || entries[0].Reason != "r < 1 & x > 0" || entries[0].PreviousBlockedReason != "old" || entries[0].At != "2026-11-29T00:00:00Z" {
+		t.Fatalf("%+v", entries)
+	}
+	empty := mustParse(t, `{"tasks":[{"id":"a"}]}`)
+	raw, err := MarshalTask(empty.Tasks[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "{\n  \"id\": \"a\"\n}\n" {
+		t.Fatalf("optional fields materialized: %s", raw)
+	}
+	if empty.Tasks[0].Field("max_attempts").Present || empty.Tasks[0].Field("reopen_history").Present {
+		t.Fatal("absent optional task fields reported present")
 	}
 }
