@@ -370,6 +370,9 @@ func Structural(p *plan.Plan) []plan.Error {
 		if f := t.Field("attempts"); f.Present && !f.Valid {
 			add(plan.CodeInvalidAttempts, id, "attempts must be a nonnegative integer")
 		}
+		if f := t.Field("max_attempts"); f.Present && !f.Valid {
+			add(plan.CodeInvalidMaxAttempts, id, "max_attempts must be an integer >= 1")
+		}
 		if f := t.Field("depends_on"); f.Present && !f.Valid {
 			if _, isArray := array(f); isArray {
 				add(plan.CodeMissingField, id, "depends_on entries must be strings")
