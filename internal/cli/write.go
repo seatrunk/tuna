@@ -60,6 +60,14 @@ func writeCommand(command string, o options, stdout, stderr io.Writer) int {
 	changed, escalate := true, false
 	if command == "start" {
 		task, domain = state.Start(p, o.positionals[0], time.Now().UTC().Truncate(time.Second))
+	} else if o.kinds[0] == "--reopen" {
+		var reopened state.Result
+		var reopenErr error
+		reopened, domain, reopenErr = state.Reopen(p, o.positionals[0], o.reason, o.extraAttempts, o.hasExtraAttempts, time.Now().UTC().Truncate(time.Second))
+		if reopenErr != nil {
+			return fail(reopenErr)
+		}
+		task, changed, escalate = reopened.Task, reopened.Changed, reopened.Escalate
 	} else {
 		kind := map[string]state.Kind{"--review": state.Review, "--success": state.Success, "--fail": state.Fail, "--block": state.Block}[o.kinds[0]]
 		var r state.Result
