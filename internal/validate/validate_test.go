@@ -88,6 +88,34 @@ func TestInvalidMaxAttempts(t *testing.T) {
 		expect(t, parsed(t, map[string]any{"spec_id": "S", "tasks": []any{}, "max_attempts": value}), plan.CodeInvalidMaxAttempts, "", "max_attempts")
 	}
 }
+func TestTaskMaxAttempts(t *testing.T) {
+	for _, value := range []any{1, 3, 10} {
+		a := task("A")
+		a["max_attempts"] = value
+		if got := Structural(tasks(t, a)); len(got) != 0 {
+			t.Fatalf("%v: %+v", value, got)
+		}
+	}
+	if got := Structural(tasks(t, task("A"))); len(got) != 0 {
+		t.Fatalf("omitted: %+v", got)
+	}
+	for _, value := range []any{0, -1, 1.5, "x", "1", nil, true} {
+		a := task("A")
+		a["max_attempts"] = value
+		expect(t, tasks(t, a), plan.CodeInvalidMaxAttempts, "A", "max_attempts must be an integer >= 1")
+	}
+	a, b, c := task("A"), task("B"), task("C")
+	b["max_attempts"] = 0
+	if got := Structural(tasks(t, a, b, c)); !reflect.DeepEqual(codes(got), []string{plan.CodeInvalidMaxAttempts + ":B"}) {
+		t.Fatalf("%+v", got)
+	}
+	a = task("A")
+	a["max_attempts"] = 0
+	got := Structural(parsed(t, map[string]any{"spec_id": "S", "tasks": []any{a}, "max_attempts": 0}))
+	if want := []string{plan.CodeInvalidMaxAttempts + ":", plan.CodeInvalidMaxAttempts + ":A"}; !reflect.DeepEqual(codes(got), want) {
+		t.Fatalf("%+v", got)
+	}
+}
 func TestInvalidTier(t *testing.T) {
 	a := task("A")
 	delete(a, "tier")
