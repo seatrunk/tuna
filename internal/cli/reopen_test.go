@@ -76,9 +76,10 @@ func assertReopenUsage(t *testing.T, source, path, doc string, args []string) {
 
 func TestRecordReopen(t *testing.T) {
 	t.Run("max_attempts", func(t *testing.T) {
-		path := fixture(t, "tasks.json", blockedByMaxAttempts())
-		before, err := os.Stat(path)
-		if err != nil {
+		initial := blockedByMaxAttempts()
+		path := fixture(t, "tasks.json", initial)
+		link := filepath.Join(filepath.Dir(path), "previous.json")
+		if err := os.Link(path, link); err != nil {
 			t.Fatal(err)
 		}
 		reason := "  external dependency resolved \t"
@@ -108,8 +109,16 @@ func TestRecordReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if os.SameFile(before, after) {
-			t.Fatalf("write did not replace file atomically: %#v %#v", before, after)
+		previous, err := os.Stat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(previous, after) {
+			t.Fatalf("write did not replace file atomically")
+		}
+		stale, err := os.ReadFile(link)
+		if err != nil || string(stale) != initial {
+			t.Fatalf("replacement rewrote the previous file: %s, %v", stale, err)
 		}
 		leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
 		if err != nil || len(leftovers) != 0 {
