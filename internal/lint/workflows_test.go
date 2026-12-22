@@ -429,7 +429,7 @@ func TestWorkflowRejectsUnsafeWorkflows(t *testing.T) {
 			name:    "release order",
 			file:    "release.yml",
 			content: brokenRelease,
-			want:    "release.yml: go test appears out of order",
+			want:    "release.yml: go build appears out of order",
 		},
 	}
 	for _, tc := range tests {
