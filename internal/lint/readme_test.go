@@ -324,13 +324,13 @@ func TestReadmeArtifactGuardControls(t *testing.T) {
 	if issues := checkReadmeQuickstartArtifacts(validReadme, validRelease); len(issues) != 0 {
 		t.Fatalf("unexpected issues: %v", issues)
 	}
-	brokenReadme := strings.Replace(validReadme, "linux-amd64", "linux-mips", 1)
+	brokenReadme := strings.ReplaceAll(validReadme, "linux-amd64", "linux-mips")
 	issues := checkReadmeQuickstartArtifacts(brokenReadme, validRelease)
 	want := `README.md: Quickstart artifact "tuna-${TAG}-linux-mips" is not produced by release.yml`
 	if len(issues) != 1 || issues[0] != want {
 		t.Fatalf("issues = %v, want %q", issues, want)
 	}
-	brokenRelease := strings.Replace(validRelease, "linux-amd64", "linux-mips", 1)
+	brokenRelease := strings.ReplaceAll(validRelease, "linux-amd64", "linux-mips")
 	issues = checkReadmeQuickstartArtifacts(validReadme, brokenRelease)
 	want = `README.md: Quickstart artifact "tuna-${TAG}-linux-amd64" is not produced by release.yml`
 	if len(issues) != 1 || issues[0] != want {
