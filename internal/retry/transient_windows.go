@@ -7,10 +7,15 @@ import (
 	"syscall"
 )
 
+const (
+	errorAccessDenied     syscall.Errno = 5
+	errorSharingViolation syscall.Errno = 32
+)
+
 func isTransient(err error) bool {
 	var errno syscall.Errno
 	if !errors.As(err, &errno) {
 		return false
 	}
-	return errno == syscall.ERROR_ACCESS_DENIED || errno == syscall.ERROR_SHARING_VIOLATION
+	return errno == errorAccessDenied || errno == errorSharingViolation
 }

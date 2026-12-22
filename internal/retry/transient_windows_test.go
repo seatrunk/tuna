@@ -18,27 +18,27 @@ func TestIsTransientWindows(t *testing.T) {
 	}{
 		{
 			name: "access denied",
-			err:  syscall.ERROR_ACCESS_DENIED,
+			err:  errorAccessDenied,
 			want: true,
 		},
 		{
 			name: "sharing violation",
-			err:  syscall.ERROR_SHARING_VIOLATION,
+			err:  errorSharingViolation,
 			want: true,
 		},
 		{
 			name: "wrapped access denied",
-			err:  &os.PathError{Op: "open", Path: "tasks.json", Err: syscall.ERROR_ACCESS_DENIED},
+			err:  &os.PathError{Op: "open", Path: "tasks.json", Err: errorAccessDenied},
 			want: true,
 		},
 		{
 			name: "wrapped sharing violation",
-			err:  fmt.Errorf("rename: %w", syscall.ERROR_SHARING_VIOLATION),
+			err:  fmt.Errorf("rename: %w", errorSharingViolation),
 			want: true,
 		},
 		{
 			name: "other errno",
-			err:  syscall.ERROR_FILE_NOT_FOUND,
+			err:  syscall.Errno(2),
 			want: false,
 		},
 		{
