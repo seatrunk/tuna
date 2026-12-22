@@ -41,10 +41,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          LDFLAGS="-s -w -X github.com/seatrunk/tuna/internal/version.Version=${TAG} -X github.com/seatrunk/tuna/internal/version.Commit=${GITHUB_SHA}"
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o "dist/tuna-${TAG}-linux-amd64" ./cmd/tuna
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o "dist/tuna-${TAG}-linux-arm64" ./cmd/tuna
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o "dist/tuna-${TAG}-windows-amd64.exe" ./cmd/tuna
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X github.com/seatrunk/tuna/internal/version.Version=${TAG} -X github.com/seatrunk/tuna/internal/version.Commit=${GITHUB_SHA}" -o "dist/tuna-${TAG}-linux-amd64" ./cmd/tuna
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X github.com/seatrunk/tuna/internal/version.Version=${TAG} -X github.com/seatrunk/tuna/internal/version.Commit=${GITHUB_SHA}" -o "dist/tuna-${TAG}-linux-arm64" ./cmd/tuna
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X github.com/seatrunk/tuna/internal/version.Version=${TAG} -X github.com/seatrunk/tuna/internal/version.Commit=${GITHUB_SHA}" -o "dist/tuna-${TAG}-windows-amd64.exe" ./cmd/tuna
       - name: Smoke test
         run: |
           set -euo pipefail
