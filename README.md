@@ -69,10 +69,10 @@ SPEC.md + tasks.json
 
 ### 1. Install
 
-The current `v1.2.0` release ships `linux/amd64` and `windows/amd64` binaries plus `SHA256SUMS`. Download the Linux binary, verify it against `SHA256SUMS`, and put it on your `PATH`:
+`v1.3.0` ships `linux/amd64`, `linux/arm64`, and `windows/amd64` binaries plus `SHA256SUMS`, build provenance attestations, and the `tuna version` / `tuna --version` commands. Download the Linux binary, verify it against `SHA256SUMS`, and put it on your `PATH`:
 
 ```bash
-TAG=v1.2.0   # use the latest release tag
+TAG=v1.3.0   # use the latest release tag
 BASE="https://github.com/seatrunk/tuna/releases/download/${TAG}"
 curl -fsSLO "${BASE}/tuna-${TAG}-linux-amd64"
 curl -fsSLO "${BASE}/SHA256SUMS"
@@ -82,16 +82,10 @@ install -D -m 0755 "tuna-${TAG}-linux-amd64" "$HOME/.local/bin/tuna"
 
 On Windows use `tuna-${TAG}-windows-amd64.exe` and compare `Get-FileHash -Algorithm SHA256` with the matching line in `SHA256SUMS`. Make sure `$HOME/.local/bin` is on your `PATH`.
 
-Pre-built `linux/arm64` binaries and the `tuna version` command arrive in the first release **after** `v1.2.0`. Until then, install on Linux arm64 with Go 1.23 or newer:
+To build from source instead, install with Go 1.23 or newer:
 
 ```bash
 go install github.com/seatrunk/tuna/cmd/tuna@latest
-```
-
-Until the next release, `@latest` resolves to `v1.2.0`, which does not include `tuna version`. To use `version` now, install from `main`:
-
-```bash
-go install github.com/seatrunk/tuna/cmd/tuna@main
 ```
 
 ### 2. Create a minimal workspace
@@ -319,9 +313,7 @@ Fields returned in `data`:
 
 #### 6. `tuna version` / `tuna --version`
 
-> **Availability:** `tuna version` ships in the first release **after** `v1.2.0`. The `v1.2.0` binary (also installed by `go install ...@latest` today) does not implement it and exits `2` with `unknown command: version`. Until the next release, use `go install github.com/seatrunk/tuna/cmd/tuna@main`.
-
-Prints the resolved version, commit, and platform without reading any plan or `SPEC.md` file and without creating `tasks.lock`.
+Available since `v1.3.0`, in both release binaries and `go install` builds. Prints the resolved version, commit, and platform without reading any plan or `SPEC.md` file and without creating `tasks.lock`.
 
 ```bash
 tuna version
@@ -489,7 +481,7 @@ The example above is pretty-printed for readability; real output is compact on o
 
 Tuna follows [Semantic Versioning](https://semver.org/). In the `1.x` series, the versioned contract consists of the `tasks.json` schema, the JSON output envelope, the closed error code catalog, and the exit codes `0`, `1`, and `2`. User-visible changes are recorded in [`CHANGELOG.md`](CHANGELOG.md) in Keep a Changelog format, and each tag `vX.Y.Z` publishes release notes extracted from that file.
 
-Releases published after `v1.2.0` ship statically linked binaries built from the tagged source with `CGO_ENABLED=0`, `-trimpath`, and link-time version and commit metadata for the three official platforms:
+`v1.3.0` ships statically linked binaries built from the tagged source with `CGO_ENABLED=0`, `-trimpath`, and link-time version and commit metadata for the three official platforms:
 
 | Platform | Artifact |
 | :--- | :--- |
@@ -497,7 +489,7 @@ Releases published after `v1.2.0` ship statically linked binaries built from the
 | `linux/arm64` | `tuna-<tag>-linux-arm64` |
 | `windows/amd64` | `tuna-<tag>-windows-amd64.exe` |
 
-Those releases also include a `SHA256SUMS` file covering all binaries, and the artifacts carry GitHub build provenance attestations generated from the tagged build. The current `v1.2.0` release ships `linux/amd64` and `windows/amd64` binaries with `SHA256SUMS`, without the `linux/arm64` artifact or attestations. See [`CHANGELOG.md`](CHANGELOG.md) for the version history.
+The `v1.3.0` release includes a `SHA256SUMS` file covering all three binaries, and the artifacts carry GitHub build provenance attestations generated from the tagged build. See [`CHANGELOG.md`](CHANGELOG.md) for the version history.
 
 ---
 

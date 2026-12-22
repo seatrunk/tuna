@@ -8,12 +8,22 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
 ### Added
 
 - Parity test ensuring the `README.md` canonical task key order matches `taskOrder`, contributed by @Eljees in PR #13.
 - `internal/version` package resolving version and commit from link-time variables with runtime build info fallbacks, including dirty VCS markers, and exposing the runtime platform.
-- Governance documentation: `CONTRIBUTING.md`, `SECURITY.md`, pull request template, and code owners.
-- `cmd/releasecheck` and `internal/release` for extracting tagged changelog sections and validating `CHANGELOG.md` structure.
+- `tuna version` and `tuna --version` commands emitting the resolved version, commit, and platform in the standard JSON envelope.
+- `CHANGELOG.md`, `cmd/releasecheck`, and `internal/release` for extracting tagged changelog sections and validating `CHANGELOG.md` structure.
+- Tag-driven `.github/workflows/release.yml` publishing `linux/amd64`, `linux/arm64`, and `windows/amd64` binaries with `SHA256SUMS`, build provenance attestations, Go 1.27, `persist-credentials: false`, and an exact smoke test of the built binary's `version` output.
+- Governance documentation: `CODEOWNERS`, `CONTRIBUTING.md`, `SECURITY.md`, and a pull request template.
+- Mechanical guards in `internal/lint` rejecting comments in Go files, unpinned workflow actions, `pull_request_target`, missing workflow permissions, and unsafe release workflow ordering.
+
+### Changed
+
+- Hardened `.github/workflows/ci.yml` by pinning actions to full commit SHAs, cancelling superseded pull request runs, cross-compiling `linux/arm64`, and validating `CHANGELOG.md`.
+- Restructured `README.md` with a Quickstart and a Contributors section.
 
 ## [1.2.0] - 2026-12-06
 
@@ -39,7 +49,8 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 - Exclusive OS file locking and atomic persistence on Linux and Windows.
 - Lossless round-trip of unknown `tasks.json` fields.
 
-[Unreleased]: https://github.com/seatrunk/tuna/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/seatrunk/tuna/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/seatrunk/tuna/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/seatrunk/tuna/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/seatrunk/tuna/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/seatrunk/tuna/releases/tag/v1.0.0
