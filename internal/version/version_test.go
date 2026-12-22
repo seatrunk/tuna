@@ -131,6 +131,26 @@ func TestResolvePlatform(t *testing.T) {
 	}
 }
 
+func TestResolveVarsTakePrecedenceOverBuildInfo(t *testing.T) {
+	info := &debug.BuildInfo{
+		Main: debug.Module{Version: "v0.9.0"},
+		Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "deadbeef"},
+			{Key: "vcs.modified", Value: "true"},
+		},
+	}
+	v, c, p := resolve("v3.1.4", "abc1234", info, "linux", "amd64")
+	if v != "v3.1.4" {
+		t.Fatalf("version = %q, want %q", v, "v3.1.4")
+	}
+	if c != "abc1234" {
+		t.Fatalf("commit = %q, want %q", c, "abc1234")
+	}
+	if p != "linux/amd64" {
+		t.Fatalf("platform = %q, want %q", p, "linux/amd64")
+	}
+}
+
 func TestResolveDeterminism(t *testing.T) {
 	originalVersion, originalCommit := Version, Commit
 	t.Cleanup(func() {
