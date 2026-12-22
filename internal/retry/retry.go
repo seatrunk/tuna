@@ -30,8 +30,5 @@ func run(operation func() error, interval, timeout time.Duration, now func() tim
 			return err
 		}
 		sleep(min(interval, remaining))
-		if !now().Before(deadline) {
-			return err
-		}
 	}
 }

@@ -8,7 +8,25 @@ import (
 	"os"
 	"syscall"
 	"testing"
+	"time"
 )
+
+func TestRunRetriesTransientSharingViolationOnWindows(t *testing.T) {
+	calls := 0
+	err := Run(func() error {
+		calls++
+		if calls <= 2 {
+			return errorSharingViolation
+		}
+		return nil
+	}, time.Millisecond, time.Second)
+	if err != nil {
+		t.Fatalf("Run returned %v, want nil", err)
+	}
+	if calls != 3 {
+		t.Fatalf("operation called %d times, want 3", calls)
+	}
+}
 
 func TestIsTransientWindows(t *testing.T) {
 	tests := []struct {

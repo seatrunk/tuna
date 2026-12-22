@@ -7,7 +7,23 @@ import (
 	"fmt"
 	"syscall"
 	"testing"
+	"time"
 )
+
+func TestRunDoesNotRetryOnNonWindows(t *testing.T) {
+	target := syscall.Errno(32)
+	calls := 0
+	err := Run(func() error {
+		calls++
+		return target
+	}, time.Millisecond, time.Second)
+	if err != target {
+		t.Fatalf("Run returned %v, want %v", err, target)
+	}
+	if calls != 1 {
+		t.Fatalf("operation called %d times, want 1", calls)
+	}
+}
 
 func TestIsTransientNonWindows(t *testing.T) {
 	tests := []struct {

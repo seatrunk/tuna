@@ -67,8 +67,8 @@ func TestDeadlineExhaustedReturnsLastTransientError(t *testing.T) {
 	if err != last {
 		t.Fatalf("run returned %v, want last error %v", err, last)
 	}
-	if calls != 5 {
-		t.Fatalf("operation called %d times, want 5", calls)
+	if calls != 6 {
+		t.Fatalf("operation called %d times, want 6", calls)
 	}
 	if len(clock.sleeps) != 5 {
 		t.Fatalf("sleep called %d times, want 5", len(clock.sleeps))
@@ -93,8 +93,8 @@ func TestDeadlineClampsFinalWait(t *testing.T) {
 	if !errors.Is(err, errTransient) {
 		t.Fatalf("run returned %v, want %v", err, errTransient)
 	}
-	if calls != 3 {
-		t.Fatalf("operation called %d times, want 3", calls)
+	if calls != 4 {
+		t.Fatalf("operation called %d times, want 4", calls)
 	}
 	want := []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 5 * time.Millisecond}
 	if len(clock.sleeps) != len(want) {
@@ -170,21 +170,6 @@ func TestDefaults(t *testing.T) {
 	}
 	if DefaultTimeout != time.Second {
 		t.Fatalf("DefaultTimeout = %v, want 1s", DefaultTimeout)
-	}
-}
-
-func TestRunAcceptsSmallerDurations(t *testing.T) {
-	boom := errors.New("boom")
-	calls := 0
-	err := Run(func() error {
-		calls++
-		return boom
-	}, time.Millisecond, 2*time.Millisecond)
-	if err != boom {
-		t.Fatalf("Run returned %v, want %v", err, boom)
-	}
-	if calls != 1 {
-		t.Fatalf("operation called %d times, want 1", calls)
 	}
 }
 
