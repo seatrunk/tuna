@@ -30,10 +30,6 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 - `record --block --reason <reason>` to block a task directly with an escalation response and no cascade.
 - `--root <dir>` and `TUNA_ROOT` for `--slug` path resolution.
 
-### Fixed
-
-- File identity checks in write tests on Windows.
-
 ## [1.0.0] - 2026-11-29
 
 ### Added

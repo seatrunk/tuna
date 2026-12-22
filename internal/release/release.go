@@ -9,6 +9,7 @@ import (
 
 var (
 	tagPattern       = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	versionPattern   = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 	referencePattern = regexp.MustCompile(`^\[[^]]+\]:\s`)
 )
 
@@ -21,79 +22,6 @@ type heading struct {
 
 func normalize(data []byte) string {
 	return strings.ReplaceAll(string(data), "\r\n", "\n")
-}
-
-func validNumber(part string) bool {
-	if part == "" {
-		return false
-	}
-	if len(part) > 1 && part[0] == '0' {
-		return false
-	}
-	for i := 0; i < len(part); i++ {
-		if part[i] < '0' || part[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func validIdentifierList(value string, prerelease bool) bool {
-	if value == "" {
-		return false
-	}
-	for _, part := range strings.Split(value, ".") {
-		if part == "" {
-			return false
-		}
-		for i := 0; i < len(part); i++ {
-			c := part[i]
-			if (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '-' {
-				return false
-			}
-		}
-		if prerelease {
-			numeric := true
-			for i := 0; i < len(part); i++ {
-				if part[i] < '0' || part[i] > '9' {
-					numeric = false
-					break
-				}
-			}
-			if numeric && len(part) > 1 && part[0] == '0' {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func validSemVer(value string) bool {
-	if value == "" {
-		return false
-	}
-	if index := strings.IndexByte(value, '+'); index >= 0 {
-		if !validIdentifierList(value[index+1:], false) {
-			return false
-		}
-		value = value[:index]
-	}
-	if index := strings.IndexByte(value, '-'); index >= 0 {
-		if !validIdentifierList(value[index+1:], true) {
-			return false
-		}
-		value = value[:index]
-	}
-	parts := strings.Split(value, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, part := range parts {
-		if !validNumber(part) {
-			return false
-		}
-	}
-	return true
 }
 
 func validDate(value string) bool {
@@ -125,7 +53,7 @@ func parseHeading(line string) (heading, error) {
 	}
 	closeIndex += 4
 	version := line[4:closeIndex]
-	if !validSemVer(version) {
+	if !versionPattern.MatchString(version) {
 		return heading{}, fmt.Errorf("invalid version %q", version)
 	}
 	rest := line[closeIndex+1:]
@@ -185,15 +113,17 @@ func closingFence(line string, marker byte, length int) bool {
 	return true
 }
 
-func codeMask(lines []string) []bool {
+func codeMask(lines []string) ([]bool, error) {
 	mask := make([]bool, len(lines))
 	var openMarker byte
 	openLength := 0
+	openLine := 0
 	for i, line := range lines {
 		if openMarker == 0 {
 			if marker, length, ok := openingFence(line); ok {
 				openMarker = marker
 				openLength = length
+				openLine = i
 				mask[i] = true
 			}
 			continue
@@ -204,7 +134,10 @@ func codeMask(lines []string) []bool {
 			openLength = 0
 		}
 	}
-	return mask
+	if openMarker != 0 {
+		return nil, fmt.Errorf("unclosed code fence opened at line %d", openLine+1)
+	}
+	return mask, nil
 }
 
 func headingIndexes(lines []string, mask []bool) []int {
@@ -237,7 +170,10 @@ func ExtractSection(data []byte, tag string) (string, error) {
 	}
 	version := strings.TrimPrefix(tag, "v")
 	lines := strings.Split(normalize(data), "\n")
-	mask := codeMask(lines)
+	mask, err := codeMask(lines)
+	if err != nil {
+		return "", err
+	}
 	found := false
 	target := -1
 	for _, index := range headingIndexes(lines, mask) {
@@ -274,7 +210,10 @@ func ExtractSection(data []byte, tag string) (string, error) {
 
 func ValidateChangelog(data []byte) error {
 	lines := strings.Split(normalize(data), "\n")
-	mask := codeMask(lines)
+	mask, err := codeMask(lines)
+	if err != nil {
+		return err
+	}
 	indexes := headingIndexes(lines, mask)
 	unreleasedCount := 0
 	seen := make(map[string]int)

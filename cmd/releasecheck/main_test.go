@@ -49,6 +49,22 @@ func TestRunTagExtractionCRLF(t *testing.T) {
 	}
 }
 
+func TestRunTagExtractionUnclosedCodeFence(t *testing.T) {
+	content := "## [1.2.0] - 2026-12-06\n- body\n```text\nopen fence\n## [1.1.0] - 2026-11-30\n- leaked\n"
+	path := writeTemp(t, "CHANGELOG.md", content)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--tag", "v1.2.0", "--changelog", path}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("expected nonzero exit")
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout must be empty, got %q", stdout.String())
+	}
+	if stderr.Len() == 0 {
+		t.Fatal("expected error message on stderr")
+	}
+}
+
 func TestRunTagExtractionErrors(t *testing.T) {
 	validPath := writeTemp(t, "CHANGELOG.md", "## [1.2.0] - 2026-12-06\n- body\n")
 	emptyPath := writeTemp(t, "empty.md", "## [1.2.0] - 2026-12-06\n\n## [1.1.0] - 2026-11-30\n- old\n")
@@ -112,12 +128,30 @@ func TestRunCheckChangelogValid(t *testing.T) {
 	}
 }
 
+func TestRunCheckChangelogUnclosedCodeFence(t *testing.T) {
+	content := "## [Unreleased]\n- pending\n\n```text\n## [1.2.0] - 2026-12-06\n- release\n"
+	path := writeTemp(t, "CHANGELOG.md", content)
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--check-changelog", path}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("expected nonzero exit")
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout must be empty, got %q", stdout.String())
+	}
+	if stderr.Len() == 0 {
+		t.Fatal("expected error message on stderr")
+	}
+}
+
 func TestRunCheckChangelogInvalid(t *testing.T) {
 	cases := map[string]string{
 		"missing unreleased":   "## [1.2.0] - 2026-12-06\n- release\n",
 		"duplicate unreleased": "## [Unreleased]\n- a\n\n## [Unreleased]\n- b\n\n## [1.2.0] - 2026-12-06\n- release\n",
 		"bad heading":          "## [Unreleased]\n- a\n\n## Overview\n- b\n",
 		"bad version":          "## [Unreleased]\n- a\n\n## [1.2] - 2026-12-06\n- release\n",
+		"prerelease version":   "## [Unreleased]\n- a\n\n## [1.3.0-rc1] - 2026-12-22\n- release\n",
+		"build version":        "## [Unreleased]\n- a\n\n## [1.2.0+build] - 2026-12-22\n- release\n",
 		"bad date":             "## [Unreleased]\n- a\n\n## [1.2.0] - 2026-13-45\n- release\n",
 		"duplicate version":    "## [Unreleased]\n- a\n\n## [1.2.0] - 2026-12-06\n- release\n\n## [1.2.0] - 2026-12-07\n- again\n",
 		"empty section":        "## [Unreleased]\n- a\n\n## [1.2.0] - 2026-12-06\n\n## [1.1.0] - 2026-11-30\n- old\n",

@@ -79,6 +79,20 @@ func TestExtractSectionCodeBlockWithRealHeading(t *testing.T) {
 	}
 }
 
+func TestExtractSectionUnclosedCodeFence(t *testing.T) {
+	content := "## [1.2.0] - 2026-12-06\n- body\n```text\nopen fence\n## [1.1.0] - 2026-11-30\n- leaked\n"
+	if _, err := ExtractSection([]byte(content), "v1.2.0"); err == nil {
+		t.Fatal("expected error for unclosed code fence")
+	}
+}
+
+func TestValidateChangelogUnclosedCodeFence(t *testing.T) {
+	content := "## [Unreleased]\n- pending\n\n```text\n## [1.2.0] - 2026-12-06\n- release\n"
+	if err := ValidateChangelog([]byte(content)); err == nil {
+		t.Fatal("expected error for unclosed code fence")
+	}
+}
+
 func TestExtractSectionMissingVersion(t *testing.T) {
 	if _, err := ExtractSection([]byte(validChangelog), "v2.0.0"); err == nil {
 		t.Fatal("expected error for missing version")
@@ -143,6 +157,8 @@ func TestValidateChangelogInvalid(t *testing.T) {
 		"tag prefix":           "## [Unreleased]\n- a\n\n## [v1.0.0] - 2026-11-29\n- release\n",
 		"short version":        "## [Unreleased]\n- a\n\n## [1.0] - 2026-11-29\n- release\n",
 		"leading zero":         "## [Unreleased]\n- a\n\n## [01.0.0] - 2026-11-29\n- release\n",
+		"prerelease version":   "## [Unreleased]\n- a\n\n## [1.3.0-rc1] - 2026-12-22\n- release\n",
+		"build version":        "## [Unreleased]\n- a\n\n## [1.2.0+build] - 2026-12-22\n- release\n",
 		"invalid date":         "## [Unreleased]\n- a\n\n## [1.0.0] - 2026-13-45\n- release\n",
 		"duplicate version":    "## [Unreleased]\n- a\n\n## [1.0.0] - 2026-11-29\n- release\n\n## [1.0.0] - 2026-11-30\n- again\n",
 		"empty run":            "## [Unreleased]\n- a\n\n## [1.0.0] - 2026-11-29\n- release\n\n## [0.9.0] - 2026-11-01\n\n",
