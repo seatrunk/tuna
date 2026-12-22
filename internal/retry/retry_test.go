@@ -126,6 +126,30 @@ func TestNonTransientErrorFailsImmediately(t *testing.T) {
 	}
 }
 
+func TestZeroIntervalUsesDefaultInterval(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(0, 0)}
+	calls := 0
+	err := run(func() error {
+		calls++
+		if calls == 1 {
+			return errTransient
+		}
+		return nil
+	}, 0, time.Second, clock.Now, clock.Sleep, testTransient)
+	if err != nil {
+		t.Fatalf("run returned %v, want nil", err)
+	}
+	if calls != 2 {
+		t.Fatalf("operation called %d times, want 2", calls)
+	}
+	if len(clock.sleeps) != 1 {
+		t.Fatalf("sleep called %d times, want 1", len(clock.sleeps))
+	}
+	if clock.sleeps[0] != DefaultInterval {
+		t.Fatalf("sleep duration = %v, want %v", clock.sleeps[0], DefaultInterval)
+	}
+}
+
 func TestZeroFailuresCallsOnceWithoutWaiting(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(0, 0)}
 	calls := 0
