@@ -13,6 +13,7 @@ import (
 	"github.com/seatrunk/tuna/internal/plan"
 	"github.com/seatrunk/tuna/internal/spec"
 	"github.com/seatrunk/tuna/internal/validate"
+	"github.com/seatrunk/tuna/internal/version"
 )
 
 type options struct {
@@ -134,6 +135,12 @@ type validationData struct {
 	TaskCount   int    `json:"task_count"`
 }
 
+type versionData struct {
+	Version  string `json:"version"`
+	Commit   string `json:"commit"`
+	Platform string `json:"platform"`
+}
+
 type nextData struct {
 	Ready        []json.RawMessage `json:"ready"`
 	BlockedTasks []string          `json:"blocked_tasks"`
@@ -184,11 +191,24 @@ func readRegular(path string) ([]byte, error) {
 }
 
 func Run(args []string, stdout, stderr io.Writer) int {
-	root := os.Getenv("TUNA_ROOT")
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 2 }
 	if len(args) == 0 {
 		return fail(fmt.Errorf("command is required"))
 	}
+	if args[0] == "version" || args[0] == "--version" {
+		if len(args) != 1 {
+			return fail(fmt.Errorf("version takes no arguments"))
+		}
+		v, c, p := version.Resolve()
+		result := envelope{OK: true, Command: "version", Data: versionData{Version: v, Commit: c, Platform: p}, Errors: []plan.Error{}}
+		encoder := json.NewEncoder(stdout)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(result); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	root := os.Getenv("TUNA_ROOT")
 	command := args[0]
 	switch command {
 	case "validate", "next", "status", "start", "record":
