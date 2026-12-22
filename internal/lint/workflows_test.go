@@ -11,6 +11,8 @@ import (
 
 var workflowActionRef = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_./-]+@[0-9a-f]{40}$`)
 
+var workflowUsesKey = regexp.MustCompile(`(^\s*(-\s*)?|[{,]\s*)["']?uses["']?\s*`)
+
 func stripWorkflowComments(content string) []string {
 	raw := strings.Split(content, "\n")
 	lines := make([]string, 0, len(raw))
@@ -42,7 +44,11 @@ func checkWorkflow(name, content string) []string {
 		if strings.HasPrefix(valueLine, "-") {
 			valueLine = strings.TrimSpace(strings.TrimPrefix(valueLine, "-"))
 		}
-		if strings.HasPrefix(valueLine, "uses:") {
+		if workflowUsesKey.MatchString(trimmed) {
+			if !strings.HasPrefix(valueLine, "uses:") {
+				issues = append(issues, name+": non-canonical uses")
+				continue
+			}
 			ref := strings.TrimSpace(strings.TrimPrefix(valueLine, "uses:"))
 			ref = strings.Join(strings.Fields(ref), "")
 			if !strings.HasPrefix(ref, "./") && !workflowActionRef.MatchString(ref) {
@@ -288,6 +294,43 @@ func TestWorkflowRejectsMissingReleaseGuards(t *testing.T) {
 			}
 			if !found {
 				t.Fatalf("expected issue mentioning %q, got %v", tc.old, issues)
+			}
+		})
+	}
+}
+
+func TestWorkflowRejectsNonCanonicalUses(t *testing.T) {
+	valid := validWorkflowContent()
+	oldLine := "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+	tests := []struct {
+		name string
+		line string
+	}{
+		{
+			name: "inline mapping",
+			line: "      - {uses: actions/checkout@v7.0.1}",
+		},
+		{
+			name: "quoted key",
+			line: "      - \"uses\": actions/checkout@v7.0.1",
+		},
+		{
+			name: "space before colon",
+			line: "      uses : actions/checkout@v7.0.1",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			content := requireReplacement(t, valid, oldLine, tc.line)
+			issues := checkWorkflow("ci.yml", content)
+			found := false
+			for _, issue := range issues {
+				if strings.Contains(issue, "non-canonical uses") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected non-canonical uses issue, got %v", issues)
 			}
 		})
 	}
