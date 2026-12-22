@@ -35,7 +35,7 @@ Parallel work on a shared codebase fails in predictable ways: two workers touch 
 - **Atomic claims under a kernel lock:** `start` and `record` take an exclusive OS file lock, re-read state inside it, and replace `tasks.json` atomically. When two processes race to claim the same task, exactly one wins.
 - **Tier escalation and a deterministic circuit breaker:** each `--fail` increments `attempts`, escalates `tier` (`low -> medium -> high`), and blocks the task once it reaches its effective `max_attempts`, returning `escalate: true`. No timers, randomness, or model calls are involved.
 - **No LLM, no network, no dependencies:** Tuna is built only on the Go standard library. It makes no network calls, knows nothing about models or prompts, and never touches Git branches or commits. It governs only the contract and the state in `tasks.json`.
-- **Lossless state:** unknown metadata fields (`title`, `branch`, `thread`, `pr`, `sha`, `covers`, etc.) round-trip byte for byte as `json.RawMessage`, including large numbers and nested objects.
+- **Value-preserving state:** unknown metadata fields (`title`, `branch`, `thread`, `pr`, `sha`, `covers`, etc.) keep their values, including large numbers and nested objects, as `json.RawMessage`; rewrites may re-indent the JSON but do not change the data.
 - **Deterministic and portable:** read-only commands (`validate`, `next`, `status`) produce identical output from the same inputs on Linux and Windows; only `start` records the current UTC timestamp.
 
 ### How it fits together
@@ -69,7 +69,7 @@ SPEC.md + tasks.json
 
 ### 1. Install
 
-Download an official release binary for `linux/amd64`, `linux/arm64`, or `windows/amd64`, verify it against `SHA256SUMS`, and put it on your `PATH`:
+The current `v1.2.0` release ships `linux/amd64` and `windows/amd64` binaries plus `SHA256SUMS`. Download the Linux binary, verify it against `SHA256SUMS`, and put it on your `PATH`:
 
 ```bash
 TAG=v1.2.0   # use the latest release tag
@@ -77,15 +77,21 @@ BASE="https://github.com/seatrunk/tuna/releases/download/${TAG}"
 curl -fsSLO "${BASE}/tuna-${TAG}-linux-amd64"
 curl -fsSLO "${BASE}/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS
-install -m 0755 "tuna-${TAG}-linux-amd64" "$HOME/.local/bin/tuna"
+install -D -m 0755 "tuna-${TAG}-linux-amd64" "$HOME/.local/bin/tuna"
 ```
 
-On Linux arm64 use `tuna-${TAG}-linux-arm64`; on Windows use `tuna-${TAG}-windows-amd64.exe` and compare `Get-FileHash -Algorithm SHA256` with the matching line in `SHA256SUMS`. Make sure `$HOME/.local/bin` is on your `PATH`.
+On Windows use `tuna-${TAG}-windows-amd64.exe` and compare `Get-FileHash -Algorithm SHA256` with the matching line in `SHA256SUMS`. Make sure `$HOME/.local/bin` is on your `PATH`.
 
-Or install with Go 1.23 or newer:
+Pre-built `linux/arm64` binaries and the `tuna version` command arrive in the first release **after** `v1.2.0`. Until then, install on Linux arm64 with Go 1.23 or newer:
 
 ```bash
 go install github.com/seatrunk/tuna/cmd/tuna@latest
+```
+
+Until the next release, `@latest` resolves to `v1.2.0`, which does not include `tuna version`. To use `version` now, install from `main`:
+
+```bash
+go install github.com/seatrunk/tuna/cmd/tuna@main
 ```
 
 ### 2. Create a minimal workspace
@@ -126,7 +132,7 @@ With no `max_attempts` at the root or task level, the effective limit defaults t
 
 ### 3. Run the complete loop
 
-Every command prints a single-line JSON envelope on stdout. The JSON shown after each `#` is the real output for this example (`started_at` reflects the actual UTC time of your run, truncated to the second).
+Every command prints a single-line JSON envelope on stdout, except exit-`2` usage errors (empty stdout and a plain-text message on stderr). The JSON shown after each `#` is the real output for this example (`started_at` reflects the actual UTC time of your run, truncated to the second).
 
 ```bash
 tuna validate --slug demo
@@ -313,6 +319,8 @@ Fields returned in `data`:
 
 #### 6. `tuna version` / `tuna --version`
 
+> **Availability:** `tuna version` ships in the first release **after** `v1.2.0`. The `v1.2.0` binary (also installed by `go install ...@latest` today) does not implement it and exits `2` with `unknown command: version`. Until the next release, use `go install github.com/seatrunk/tuna/cmd/tuna@main`.
+
 Prints the resolved version, commit, and platform without reading any plan or `SPEC.md` file and without creating `tasks.lock`.
 
 ```bash
@@ -414,7 +422,7 @@ Read-only commands (`validate`, `next`, `status`) and `version` never acquire th
 
 ### Output Envelope, Exit Codes, and Error Catalog
 
-Every command writes a single-line JSON object to stdout with four top-level keys: `ok`, `command`, `data`, and `errors`. `errors` is always an array (`[]` on success). The encoding does not escape HTML characters.
+Every command writes a single-line JSON object to stdout with four top-level keys: `ok`, `command`, `data`, and `errors`, except exit-`2` usage errors, which leave stdout empty. `errors` is always an array (`[]` on success). The encoding does not escape HTML characters.
 
 ```json
 {
@@ -481,7 +489,7 @@ The example above is pretty-printed for readability; real output is compact on o
 
 Tuna follows [Semantic Versioning](https://semver.org/). In the `1.x` series, the versioned contract consists of the `tasks.json` schema, the JSON output envelope, the closed error code catalog, and the exit codes `0`, `1`, and `2`. User-visible changes are recorded in [`CHANGELOG.md`](CHANGELOG.md) in Keep a Changelog format, and each tag `vX.Y.Z` publishes release notes extracted from that file.
 
-Each release ships statically linked binaries built from the tagged source with `CGO_ENABLED=0`, `-trimpath`, and link-time version and commit metadata for the three official platforms:
+Releases published after `v1.2.0` ship statically linked binaries built from the tagged source with `CGO_ENABLED=0`, `-trimpath`, and link-time version and commit metadata for the three official platforms:
 
 | Platform | Artifact |
 | :--- | :--- |
@@ -489,7 +497,7 @@ Each release ships statically linked binaries built from the tagged source with 
 | `linux/arm64` | `tuna-<tag>-linux-arm64` |
 | `windows/amd64` | `tuna-<tag>-windows-amd64.exe` |
 
-Every release includes a `SHA256SUMS` file covering all binaries, and the artifacts carry GitHub build provenance attestations generated from the tagged build. See [`CHANGELOG.md`](CHANGELOG.md) for the version history.
+Those releases also include a `SHA256SUMS` file covering all binaries, and the artifacts carry GitHub build provenance attestations generated from the tagged build. The current `v1.2.0` release ships `linux/amd64` and `windows/amd64` binaries with `SHA256SUMS`, without the `linux/arm64` artifact or attestations. See [`CHANGELOG.md`](CHANGELOG.md) for the version history.
 
 ---
 
