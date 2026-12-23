@@ -17,6 +17,7 @@ import (
 
 	"github.com/seatrunk/tuna/internal/lock"
 	"github.com/seatrunk/tuna/internal/plan"
+	"github.com/seatrunk/tuna/internal/validate"
 )
 
 func assertCode(t *testing.T, raw []byte, code string) {
@@ -469,23 +470,40 @@ func TestStartRetriesHeldTaskFileOnWindows(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	timer := time.AfterFunc(600*time.Millisecond, handle.closeInput)
-	err := cmd.Wait()
-	timer.Stop()
-	elapsed := time.Since(started)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(matches) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatalf("temporary file did not appear; stdout=%s stderr=%s", stdout.Bytes(), stderr.Bytes())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
+	if err != nil || len(leftovers) == 0 {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("temporary file disappeared before release: %v %v", leftovers, err)
+	}
+	handle.closeInput()
+	err = cmd.Wait()
 	handle.release(t)
 	if err != nil {
 		t.Fatalf("start: %v; stdout=%s stderr=%s", err, stdout.Bytes(), stderr.Bytes())
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr: %s", stderr.Bytes())
-	}
-	if elapsed < 500*time.Millisecond {
-		t.Fatalf("start completed before handle release: %v", elapsed)
 	}
 	var envelope struct {
 		OK     bool
@@ -527,8 +545,13 @@ func TestStartFailsOnHeldTaskFileOnWindows(t *testing.T) {
 	if !ok || exitErr.ExitCode() != 2 {
 		t.Fatalf("start: %v; stdout=%s stderr=%s", err, stdout.Bytes(), stderr.Bytes())
 	}
-	if stdout.Len() != 0 || stderr.Len() == 0 {
-		t.Fatalf("output: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout: %q", stdout.String())
+	}
+	for _, want := range []string{"rename", ".tuna-", "tasks.json"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr missing %q: %s", want, stderr.String())
+		}
 	}
 	if elapsed < 900*time.Millisecond {
 		t.Fatalf("start failed before retry deadline: %v", elapsed)
@@ -548,6 +571,7 @@ func TestConcurrentReadWrite(t *testing.T) {
 	path := fixture(t, "tasks.json", document(task("A", "pending"), task("B", "pending")))
 	type result struct {
 		command string
+		taskID  string
 		raw     []byte
 		stderr  string
 		err     error
@@ -556,7 +580,7 @@ func TestConcurrentReadWrite(t *testing.T) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	release := make(chan struct{})
-	runProcesses := func(args []string, count int) {
+	runProcesses := func(args []string, taskID string, count int) {
 		defer wg.Done()
 		for i := 0; i < count; i++ {
 			cmd := exec.Command(bin, args...)
@@ -567,38 +591,45 @@ func TestConcurrentReadWrite(t *testing.T) {
 			}
 			out, err := cmd.Output()
 			mu.Lock()
-			results = append(results, result{args[0], out, stderr.String(), err})
+			results = append(results, result{args[0], taskID, out, stderr.String(), err})
 			mu.Unlock()
 		}
 	}
-	for _, args := range [][]string{
-		{"start", "A", "--tasks", path},
-		{"start", "B", "--tasks", path},
-		{"record", "A", "--success", "--tasks", path},
-		{"record", "B", "--success", "--tasks", path},
-	} {
+	for _, taskID := range []string{"A", "B"} {
 		wg.Add(1)
-		go runProcesses(args, 1)
+		go runProcesses([]string{"start", taskID, "--tasks", path}, taskID, 1)
+		wg.Add(1)
+		go runProcesses([]string{"record", taskID, "--success", "--tasks", path}, taskID, 1)
 	}
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
-		go runProcesses([]string{"status", "--tasks", path}, 3)
+		go runProcesses([]string{"status", "--tasks", path}, "", 3)
 	}
 	close(release)
 	wg.Wait()
+	startOK := map[string]bool{}
+	recordOK := map[string]bool{}
 	for _, r := range results {
 		if r.stderr != "" {
 			t.Fatalf("%s stderr: %s", r.command, r.stderr)
 		}
-		if r.command == "status" && r.err != nil {
-			t.Fatalf("status: %v: %s", r.err, r.raw)
+		if r.command == "status" {
+			if r.err != nil {
+				t.Fatalf("status: %v: %s", r.err, r.raw)
+			}
+			continue
 		}
 		if r.err == nil {
+			if r.command == "start" {
+				startOK[r.taskID] = true
+			} else {
+				recordOK[r.taskID] = true
+			}
 			continue
 		}
 		exitErr, ok := r.err.(*exec.ExitError)
 		if !ok || exitErr.ExitCode() != 1 {
-			t.Fatalf("%s: %v: %s", r.command, r.err, r.raw)
+			t.Fatalf("%s %s: %v: %s", r.command, r.taskID, r.err, r.raw)
 		}
 		var envelope struct {
 			OK     bool
@@ -608,17 +639,45 @@ func TestConcurrentReadWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		if envelope.OK || len(envelope.Errors) == 0 {
-			t.Fatalf("%s: %s", r.command, r.raw)
+			t.Fatalf("%s %s: %s", r.command, r.taskID, r.raw)
 		}
 		for _, domain := range envelope.Errors {
-			if domain.Code != plan.CodeInvalidTransition && domain.Code != plan.CodeLockTimeout {
-				t.Fatalf("%s: %s", r.command, r.raw)
+			switch domain.Code {
+			case plan.CodeLockTimeout:
+			case plan.CodeInvalidTransition:
+				if r.command == "start" {
+					t.Fatalf("start %s failed with %s: %s", r.taskID, domain.Code, r.raw)
+				}
+			default:
+				t.Fatalf("%s %s: %s", r.command, r.taskID, r.raw)
 			}
 		}
+	}
+	if !startOK["A"] && !startOK["B"] {
+		t.Fatal("no start succeeded")
 	}
 	p := readPlan(t, path)
 	if len(p.Tasks) != 2 {
 		t.Fatalf("tasks: %d", len(p.Tasks))
+	}
+	if issues := validate.Structural(p); len(issues) != 0 {
+		t.Fatalf("structural errors: %v", issues)
+	}
+	statuses := map[string]string{}
+	for _, task := range p.Tasks {
+		statuses[task.ID()] = task.Status()
+	}
+	for _, id := range []string{"A", "B"} {
+		want := "pending"
+		if startOK[id] {
+			want = "running"
+		}
+		if recordOK[id] {
+			want = "done"
+		}
+		if statuses[id] != want {
+			t.Fatalf("%s status = %q, want %q", id, statuses[id], want)
+		}
 	}
 	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
 	if err != nil || len(leftovers) != 0 {
