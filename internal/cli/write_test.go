@@ -519,7 +519,7 @@ func TestStartRetriesHeldTaskFileOnWindows(t *testing.T) {
 	if len(p.Tasks) != 1 || p.Tasks[0].Status() != "running" {
 		t.Fatal("invalid final task")
 	}
-	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
+	leftovers, err = filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
 	if err != nil || len(leftovers) != 0 {
 		t.Fatalf("temporary files: %v %v", leftovers, err)
 	}
