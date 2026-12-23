@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/seatrunk/tuna/internal/plan"
+	"github.com/seatrunk/tuna/internal/retry"
 	"github.com/seatrunk/tuna/internal/spec"
 	"github.com/seatrunk/tuna/internal/validate"
 	"github.com/seatrunk/tuna/internal/version"
@@ -178,7 +179,16 @@ func openRegular(path string) (*os.File, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular file: %s", path)
 	}
-	return os.Open(path)
+	var f *os.File
+	err = retry.Do(func() error {
+		var openErr error
+		f, openErr = os.Open(path)
+		return openErr
+	})
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 func readRegular(path string) ([]byte, error) {
