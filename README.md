@@ -407,6 +407,7 @@ Idempotent successes that do not rewrite the file: `record --review` on `in_revi
    - **Windows (`//go:build windows`):** `LockFileEx` via `kernel32.dll`
 3. They poll every `10 ms` for up to `2 s`; if time runs out, they return exit `1` with `LOCK_TIMEOUT`.
 4. They read `tasks.json` inside the lock, apply the change, and replace the file atomically via a `.tuna-*` temporary file in the same directory + `Sync()` + `os.Rename()`.
+5. On Windows, opening `tasks.json` or `SPEC.md` and the final `os.Rename()` of the atomic write are retried when the OS returns `ERROR_ACCESS_DENIED` (`5`) or `ERROR_SHARING_VIOLATION` (`32`), waiting `10 ms` between attempts up to a `1 s` deadline before returning the error. On Linux, each operation is attempted once with no retry.
 
 Read-only commands (`validate`, `next`, `status`) and `version` never acquire the lock and never write `tasks.json`; `tasks.lock` is only created on demand by `start` / `record`.
 
