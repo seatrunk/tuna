@@ -32,6 +32,8 @@ jobs:
         run: go vet ./...
       - name: Go tests
         run: go test -count=1 ./...
+      - name: Concurrent stress
+        run: go test -count=50 -run '^TestConcurrent' ./internal/cli
       - name: Build Windows amd64
         run: go build ./cmd/tuna
 
