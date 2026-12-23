@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/seatrunk/tuna/internal/retry"
 )
 
 type Error struct {
@@ -350,7 +352,7 @@ func WriteFileAtomic(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return retry.Do(func() error { return os.Rename(f.Name(), path) })
 }
 
 func (t *Task) ID() string { var value string; stringValue(t.fields["id"], &value); return value }
