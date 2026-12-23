@@ -8,6 +8,10 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry transient Windows file contention (`ERROR_ACCESS_DENIED` and `ERROR_SHARING_VIOLATION`) when opening `tasks.json` or `SPEC.md` and when renaming the atomic write, every 10 ms for up to 1 s; on Linux each operation is still attempted once.
+
 ## [1.3.0] - 2026-12-22
 
 ### Added
