@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -371,4 +373,255 @@ func TestWriteUsage(t *testing.T) {
 	path = fixture(t, "tasks.json", `{"tasks":[{"id":"A","status":"pending"}]}`)
 	run(t, 0, "start", "A", "--tasks", path)
 	run(t, 0, "record", "A", "--success", "--tasks", path)
+}
+
+func buildTestBinary(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "tuna")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", bin, "../../cmd/tuna")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	return bin
+}
+
+func TestTaskFileHandleHelper(t *testing.T) {
+	path := os.Getenv("TUNA_CLI_HANDLE_PATH")
+	if path == "" {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("HANDLE_READY")
+	_, err = io.Copy(io.Discard, os.Stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type taskFileHandle struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stderr bytes.Buffer
+	once   sync.Once
+}
+
+func holdTaskFile(t *testing.T, path string) *taskFileHandle {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTaskFileHandleHelper$")
+	cmd.Env = append(os.Environ(), "TUNA_CLI_HANDLE_PATH="+path)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &taskFileHandle{cmd: cmd, stdin: stdin}
+	cmd.Stderr = &h.stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "HANDLE_READY" {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("handle helper: %q %v %s", line, err, h.stderr.String())
+	}
+	t.Cleanup(func() { h.release(t) })
+	return h
+}
+
+func (h *taskFileHandle) closeInput() {
+	h.once.Do(func() { _ = h.stdin.Close() })
+}
+
+func (h *taskFileHandle) release(t *testing.T) {
+	t.Helper()
+	h.closeInput()
+	if h.cmd == nil {
+		return
+	}
+	err := h.cmd.Wait()
+	h.cmd = nil
+	if err != nil {
+		t.Fatalf("handle helper: %v: %s", err, h.stderr.String())
+	}
+}
+
+func TestStartRetriesHeldTaskFileOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	bin := buildTestBinary(t)
+	path := fixture(t, "tasks.json", document(task("A", "pending")))
+	handle := holdTaskFile(t, path)
+	cmd := exec.Command(bin, "start", "A", "--tasks", path)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	started := time.Now()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(600*time.Millisecond, handle.closeInput)
+	err := cmd.Wait()
+	timer.Stop()
+	elapsed := time.Since(started)
+	handle.release(t)
+	if err != nil {
+		t.Fatalf("start: %v; stdout=%s stderr=%s", err, stdout.Bytes(), stderr.Bytes())
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr: %s", stderr.Bytes())
+	}
+	if elapsed < 500*time.Millisecond {
+		t.Fatalf("start completed before handle release: %v", elapsed)
+	}
+	var envelope struct {
+		OK     bool
+		Errors []plan.Error
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if !envelope.OK || len(envelope.Errors) != 0 {
+		t.Fatalf("%s", stdout.Bytes())
+	}
+	p := readPlan(t, path)
+	if len(p.Tasks) != 1 || p.Tasks[0].Status() != "running" {
+		t.Fatal("invalid final task")
+	}
+	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
+	if err != nil || len(leftovers) != 0 {
+		t.Fatalf("temporary files: %v %v", leftovers, err)
+	}
+}
+
+func TestStartFailsOnHeldTaskFileOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	bin := buildTestBinary(t)
+	original := document(task("A", "pending"))
+	path := fixture(t, "tasks.json", original)
+	handle := holdTaskFile(t, path)
+	cmd := exec.Command(bin, "start", "A", "--tasks", path)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	started := time.Now()
+	err := cmd.Run()
+	elapsed := time.Since(started)
+	handle.release(t)
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok || exitErr.ExitCode() != 2 {
+		t.Fatalf("start: %v; stdout=%s stderr=%s", err, stdout.Bytes(), stderr.Bytes())
+	}
+	if stdout.Len() != 0 || stderr.Len() == 0 {
+		t.Fatalf("output: stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+	if elapsed < 900*time.Millisecond {
+		t.Fatalf("start failed before retry deadline: %v", elapsed)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != original {
+		t.Fatalf("error changed tasks: %s %v", after, err)
+	}
+	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
+	if err != nil || len(leftovers) != 0 {
+		t.Fatalf("temporary files: %v %v", leftovers, err)
+	}
+}
+
+func TestConcurrentReadWrite(t *testing.T) {
+	bin := buildTestBinary(t)
+	path := fixture(t, "tasks.json", document(task("A", "pending"), task("B", "pending")))
+	type result struct {
+		command string
+		raw     []byte
+		stderr  string
+		err     error
+	}
+	var results []result
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	release := make(chan struct{})
+	runProcesses := func(args []string, count int) {
+		defer wg.Done()
+		for i := 0; i < count; i++ {
+			cmd := exec.Command(bin, args...)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if i == 0 {
+				<-release
+			}
+			out, err := cmd.Output()
+			mu.Lock()
+			results = append(results, result{args[0], out, stderr.String(), err})
+			mu.Unlock()
+		}
+	}
+	for _, args := range [][]string{
+		{"start", "A", "--tasks", path},
+		{"start", "B", "--tasks", path},
+		{"record", "A", "--success", "--tasks", path},
+		{"record", "B", "--success", "--tasks", path},
+	} {
+		wg.Add(1)
+		go runProcesses(args, 1)
+	}
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go runProcesses([]string{"status", "--tasks", path}, 3)
+	}
+	close(release)
+	wg.Wait()
+	for _, r := range results {
+		if r.stderr != "" {
+			t.Fatalf("%s stderr: %s", r.command, r.stderr)
+		}
+		if r.command == "status" && r.err != nil {
+			t.Fatalf("status: %v: %s", r.err, r.raw)
+		}
+		if r.err == nil {
+			continue
+		}
+		exitErr, ok := r.err.(*exec.ExitError)
+		if !ok || exitErr.ExitCode() != 1 {
+			t.Fatalf("%s: %v: %s", r.command, r.err, r.raw)
+		}
+		var envelope struct {
+			OK     bool
+			Errors []plan.Error
+		}
+		if err := json.Unmarshal(r.raw, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if envelope.OK || len(envelope.Errors) == 0 {
+			t.Fatalf("%s: %s", r.command, r.raw)
+		}
+		for _, domain := range envelope.Errors {
+			if domain.Code != plan.CodeInvalidTransition && domain.Code != plan.CodeLockTimeout {
+				t.Fatalf("%s: %s", r.command, r.raw)
+			}
+		}
+	}
+	p := readPlan(t, path)
+	if len(p.Tasks) != 2 {
+		t.Fatalf("tasks: %d", len(p.Tasks))
+	}
+	leftovers, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tuna-*"))
+	if err != nil || len(leftovers) != 0 {
+		t.Fatalf("temporary files: %v %v", leftovers, err)
+	}
 }
