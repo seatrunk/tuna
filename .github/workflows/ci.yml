@@ -29,14 +29,29 @@ jobs:
           cache-dependency-path: go.mod
       - name: Go version
         run: go version
-      - name: Go vet
-        run: go vet ./...
-      - name: Go tests
-        run: go test -count=1 ./...
-      - name: Concurrent stress
-        run: go test -count=50 -run '^TestConcurrent' ./internal/cli
-      - name: Build Windows amd64
-        run: go build ./cmd/tuna
+      - name: Vet, build, test and stress Windows concurrently
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Each suite creates its own binary and test inputs. Only the build
+          # below writes to the workspace.
+          (go vet ./... && go build ./cmd/tuna) > "$RUNNER_TEMP/build.log" 2>&1 &
+          build=$!
+          go test -count=1 ./... > "$RUNNER_TEMP/suite.log" 2>&1 &
+          suite=$!
+          go test -count=50 -run '^TestConcurrent' ./internal/cli > "$RUNNER_TEMP/stress.log" 2>&1 &
+          stress=$!
+
+          status=0
+          wait "$build" || status=1
+          wait "$suite" || status=1
+          wait "$stress" || status=1
+          for task in build suite stress; do
+            echo "::group::Windows $task"
+            cat "$RUNNER_TEMP/$task.log"
+            echo "::endgroup::"
+          done
+          exit "$status"
 
   ci:
     runs-on: ubuntu-latest
