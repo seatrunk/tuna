@@ -25,17 +25,33 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
-          cache: false
+          cache: true
+          cache-dependency-path: go.mod
       - name: Go version
         run: go version
-      - name: Go vet
-        run: go vet ./...
-      - name: Go tests
-        run: go test -count=1 ./...
-      - name: Concurrent stress
-        run: go test -count=50 -run '^TestConcurrent' ./internal/cli
-      - name: Build Windows amd64
-        run: go build ./cmd/tuna
+      - name: Vet, build, test and stress Windows concurrently
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Each suite creates its own binary and test inputs. Only the build
+          # below writes to the workspace.
+          (go vet ./... && go build ./cmd/tuna) > "$RUNNER_TEMP/build.log" 2>&1 &
+          build=$!
+          go test -count=1 ./... > "$RUNNER_TEMP/suite.log" 2>&1 &
+          suite=$!
+          go test -count=50 -run '^TestConcurrent' ./internal/cli > "$RUNNER_TEMP/stress.log" 2>&1 &
+          stress=$!
+
+          status=0
+          wait "$build" || status=1
+          wait "$suite" || status=1
+          wait "$stress" || status=1
+          for task in build suite stress; do
+            echo "::group::Windows $task"
+            cat "$RUNNER_TEMP/$task.log"
+            echo "::endgroup::"
+          done
+          exit "$status"
 
   ci:
     runs-on: ubuntu-latest
@@ -49,98 +65,63 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
-          cache: false
+          cache: true
+          cache-dependency-path: go.mod
       - name: Go version
         run: go version
       - name: Go formatting
         run: |
           gofmt -l .
           test -z "$(gofmt -l .)"
-      - name: Go vet
-        run: go vet ./...
-      - name: Windows vet
-        run: GOOS=windows GOARCH=amd64 go vet ./...
+      - name: Go vet (Linux and Windows)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./... &
+          linux=$!
+          GOOS=windows GOARCH=amd64 go vet ./... &
+          windows=$!
+          status=0
+          wait "$linux" || status=1
+          wait "$windows" || status=1
+          exit "$status"
       - name: Standard library only
         run: test "$(go list -m all)" = github.com/seatrunk/tuna
       - name: Go tests
-        run: go test -count=1 ./...
-      - name: Build Windows amd64
-        run: GOOS=windows GOARCH=amd64 go build ./cmd/tuna
-      - name: Build Linux amd64
-        run: GOOS=linux GOARCH=amd64 go build ./cmd/tuna
-      - name: Build Linux arm64
-        run: GOOS=linux GOARCH=arm64 go build ./cmd/tuna
-      - name: Check changelog
-        run: go run ./cmd/releasecheck --check-changelog CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 ./... -v | tee "$RUNNER_TEMP/tests.log"
       - name: Error code acceptance
         shell: bash
         run: |
           set -euo pipefail
+          log="$RUNNER_TEMP/tests.log"
           for code in SPEC_NOT_APPROVED SPEC_ID_MISMATCH MISSING_FIELD DUPLICATE_TASK_ID UNKNOWN_DEPENDENCY INVALID_STATUS INVALID_ATTEMPTS INVALID_MAX_ATTEMPTS INVALID_TIER CYCLE_DETECTED EMPTY_FILES_SCOPE INVALID_PATH SCOPE_COLLISION INVALID_VERIFICATION TASK_NOT_FOUND INVALID_TRANSITION UNMET_DEPENDENCIES LOCK_TIMEOUT; do
-            output=$(go test -count=1 -v -run "^TestErrorCodes/$code$" ./...)
-            printf '%s\n' "$output"
-            grep -q -- "--- PASS: TestErrorCodes/$code " <<< "$output"
+            if ! grep -Eq "^[[:space:]]*--- PASS: TestErrorCodes/$code " "$log"; then
+              echo "Missing passing case for $code" >&2
+              exit 1
+            fi
           done
-      - name: TestEscalation
+          for name in TestErrorCodes TestEscalation TestRoundTripExtras TestConcurrentStart TestEnvelope TestStalled TestLargePlan TestPaths TestCycleTerminates TestNoLockWithoutTasks; do
+            if ! grep -Eq "^[[:space:]]*--- PASS: $name " "$log"; then
+              echo "Missing passing case for $name" >&2
+              exit 1
+            fi
+          done
+      - name: Build target binaries in parallel
         shell: bash
         run: |
           set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestEscalation$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestEscalation " <<< "$output"
-      - name: TestRoundTripExtras
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestRoundTripExtras$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestRoundTripExtras " <<< "$output"
-      - name: TestConcurrentStart
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestConcurrentStart$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestConcurrentStart " <<< "$output"
-      - name: TestEnvelope
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestEnvelope$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestEnvelope " <<< "$output"
-      - name: TestStalled
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestStalled$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestStalled " <<< "$output"
-      - name: TestLargePlan
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestLargePlan$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestLargePlan " <<< "$output"
-      - name: TestPaths
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestPaths$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestPaths " <<< "$output"
-      - name: TestCycleTerminates
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestCycleTerminates$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestCycleTerminates " <<< "$output"
-      - name: TestNoLockWithoutTasks
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestNoLockWithoutTasks$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestNoLockWithoutTasks " <<< "$output"
+          pids=()
+          for target in windows/amd64 linux/amd64 linux/arm64; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -o "$RUNNER_TEMP/tuna-${target/\//-}" ./cmd/tuna &
+            pids+=("$!")
+          done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
+      - name: Check changelog
+        run: go run ./cmd/releasecheck --check-changelog CHANGELOG.md

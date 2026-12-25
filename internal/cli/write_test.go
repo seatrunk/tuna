@@ -158,14 +158,7 @@ func TestNoLockWithoutTasks(t *testing.T) {
 }
 
 func TestConcurrentStart(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "tuna")
-	if runtime.GOOS == "windows" {
-		bin += ".exe"
-	}
-	build := exec.Command("go", "build", "-o", bin, "../../cmd/tuna")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
+	bin := buildTestBinary(t)
 	path := fixture(t, "tasks.json", document(task("A", "pending")))
 	type result struct {
 		raw    []byte
@@ -376,15 +369,41 @@ func TestWriteUsage(t *testing.T) {
 	run(t, 0, "record", "A", "--success", "--tasks", path)
 }
 
-func buildTestBinary(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "tuna")
+var testBinDir string
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if testBinDir != "" {
+		if err := os.RemoveAll(testBinDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+var compileTestBinary = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "tuna-cli-*")
+	if err != nil {
+		return "", err
+	}
+	testBinDir = dir
+	bin := filepath.Join(dir, "tuna")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
 	build := exec.Command("go", "build", "-o", bin, "../../cmd/tuna")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
+		return "", fmt.Errorf("%w: %s", err, out)
+	}
+	return bin, nil
+})
+
+func buildTestBinary(t *testing.T) string {
+	t.Helper()
+	bin, err := compileTestBinary()
+	if err != nil {
+		t.Fatal(err)
 	}
 	return bin
 }
