@@ -58,14 +58,42 @@ jobs:
         run: |
           gofmt -l .
           test -z "$(gofmt -l .)"
-      - name: Go vet
-        run: go vet ./...
-      - name: Windows vet
-        run: GOOS=windows GOARCH=amd64 go vet ./...
+      - name: Go vet (Linux and Windows)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./... &
+          linux=$!
+          GOOS=windows GOARCH=amd64 go vet ./... &
+          windows=$!
+          status=0
+          wait "$linux" || status=1
+          wait "$windows" || status=1
+          exit "$status"
       - name: Standard library only
         run: test "$(go list -m all)" = github.com/seatrunk/tuna
       - name: Go tests
-        run: go test -count=1 ./...
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 ./... -v | tee "$RUNNER_TEMP/tests.log"
+      - name: Error code acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/tests.log"
+          for code in SPEC_NOT_APPROVED SPEC_ID_MISMATCH MISSING_FIELD DUPLICATE_TASK_ID UNKNOWN_DEPENDENCY INVALID_STATUS INVALID_ATTEMPTS INVALID_MAX_ATTEMPTS INVALID_TIER CYCLE_DETECTED EMPTY_FILES_SCOPE INVALID_PATH SCOPE_COLLISION INVALID_VERIFICATION TASK_NOT_FOUND INVALID_TRANSITION UNMET_DEPENDENCIES LOCK_TIMEOUT; do
+            if ! grep -Eq "^[[:space:]]*--- PASS: TestErrorCodes/$code " "$log"; then
+              echo "Missing passing case for $code" >&2
+              exit 1
+            fi
+          done
+          for name in TestErrorCodes TestEscalation TestRoundTripExtras TestConcurrentStart TestEnvelope TestStalled TestLargePlan TestPaths TestCycleTerminates TestNoLockWithoutTasks; do
+            if ! grep -Eq "^[[:space:]]*--- PASS: $name " "$log"; then
+              echo "Missing passing case for $name" >&2
+              exit 1
+            fi
+          done
       - name: Build target binaries in parallel
         shell: bash
         run: |
@@ -82,28 +110,3 @@ jobs:
           exit "$status"
       - name: Check changelog
         run: go run ./cmd/releasecheck --check-changelog CHANGELOG.md
-      - name: Verify acceptance tests and error codes
-        shell: bash
-        run: |
-          set -euo pipefail
-          tests=(
-            TestErrorCodes TestEscalation TestRoundTripExtras TestConcurrentStart TestEnvelope
-            TestStalled TestLargePlan TestPaths TestCycleTerminates TestNoLockWithoutTasks
-          )
-          codes=(
-            SPEC_NOT_APPROVED SPEC_ID_MISMATCH MISSING_FIELD
-            DUPLICATE_TASK_ID UNKNOWN_DEPENDENCY INVALID_STATUS
-            INVALID_ATTEMPTS INVALID_MAX_ATTEMPTS INVALID_TIER
-            CYCLE_DETECTED EMPTY_FILES_SCOPE INVALID_PATH
-            SCOPE_COLLISION INVALID_VERIFICATION TASK_NOT_FOUND
-            INVALID_TRANSITION UNMET_DEPENDENCIES LOCK_TIMEOUT
-          )
-          pattern=$(IFS='|'; echo "${tests[*]}")
-          log="$RUNNER_TEMP/acceptance.log"
-          go test -count=1 -v -run "^($pattern)\$" ./... | tee "$log"
-          for name in "${tests[@]}" "${codes[@]/#/TestErrorCodes/}"; do
-            if ! grep -Eq "^[[:space:]]*--- PASS: $name " "$log"; then
-              echo "Missing passing case for $name" >&2
-              exit 1
-            fi
-          done
