@@ -18,3 +18,5 @@
 - [ ] Tests added or updated as needed
 - [ ] `CHANGELOG.md` updated when applicable
 - [ ] `README.md` updated when applicable
+- [ ] Compatibility, examples and rollback documented for observable changes
+- [ ] Only synthetic data in examples, tests and reports

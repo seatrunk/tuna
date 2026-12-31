@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(tuna LANGUAGES C)
+project(tuna VERSION 2.0.0 LANGUAGES C)
 
 include(CheckCCompilerFlag)
 include(CheckCSourceCompiles)

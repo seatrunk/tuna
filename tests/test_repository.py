@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -231,7 +232,15 @@ class Workflows(unittest.TestCase):
 class SourceTree(unittest.TestCase):
     def test_native_build(self):
         cmake = read("CMakeLists.txt")
-        self.assertIn("project(tuna LANGUAGES C)", cmake)
+        version = match(r"^project\(tuna VERSION (\d+\.\d+\.\d+) LANGUAGES C\)$", cmake)
+        target = "`v" + version + "`"
+        self.assertIn('set(TUNA_VERSION "dev" CACHE STRING', cmake)
+        self.assertIn(target, read("README.md"))
+        self.assertIn(target, read("packaging/README.md"))
+        self.assertIn(target, read("docs/migration.md"))
+        changelog = read("CHANGELOG.md")
+        self.assertTrue(target in changelog.split("## [Unreleased]", 1)[1].split("\n## ", 1)[0]
+                        or re.search(r"^## \[" + re.escape(version) + r"\] - ", changelog, re.M))
         self.assertIn("set(CMAKE_C_STANDARD 17)", cmake)
         self.assertIn("set(CMAKE_C_STANDARD_REQUIRED ON)", cmake)
         self.assertIn("set(CMAKE_C_EXTENSIONS OFF)", cmake)
@@ -313,13 +322,23 @@ class SourceTree(unittest.TestCase):
         self.assertIn("run(arg) == encoded", smoke)
 
 
-def relative_targets(markdown):
+def relative_links(markdown):
     urls = re.findall(r'\[[^]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)', markdown)
     urls.extend(re.findall(r'\b(?:src|href)="([^"]+)"', markdown))
     for link in urls:
         target = urlsplit(link)
-        if not target.scheme and not target.netloc and target.path:
-            yield unquote(target.path)
+        if not target.scheme and not target.netloc:
+            yield unquote(target.path), unquote(target.fragment)
+
+
+def relative_targets(markdown):
+    return (path for path, _ in relative_links(markdown) if path)
+
+
+def heading_ids(markdown):
+    # The linked headings use ASCII, spaces and punctuation with unique slugs.
+    for title in re.findall(r"^#{1,6} +(.+)$", markdown, re.MULTILINE):
+        yield re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-")
 
 
 def quickstart():
@@ -353,6 +372,67 @@ def normalized_stamp(text):
 
 
 class Documentation(unittest.TestCase):
+    def test_guide_links(self):
+        for directory in ("", "docs", "bench", "tests", "packaging", "examples/demo"):
+            for source in (ROOT / directory).glob("*.md"):
+                for path, fragment in relative_links(read(source)):
+                    with self.subTest(document=source.name, path=path, fragment=fragment):
+                        dest = (source.parent / path).resolve() if path else source
+                        self.assertTrue(dest.exists() and (dest == ROOT or ROOT in dest.parents))
+                        if fragment:
+                            self.assertIn(fragment, set(heading_ids(read(dest))))
+
+    def test_example_files(self):
+        spec, tasks, commands = demo()
+        self.assertEqual(spec + "\n", read("examples/demo/SPEC.md"))
+        self.assertEqual(tasks, json.loads(read("examples/demo/tasks.json")))
+        blocks = re.findall(r"^```bash\n([\s\S]*?)\n```$", read("docs/examples.md"), re.M)
+        self.assertEqual(3, len(blocks))
+        self.assertEqual([["tuna", *args[:-1], "success"] for args, _ in commands],
+                         [shlex.split(line) for line in blocks[1].splitlines()])
+        self.assertEqual([["tuna", *args, "--slug", "recovery"] for args in self.recovery()],
+                         [shlex.split(line) for line in blocks[2].splitlines()])
+
+    @staticmethod
+    def recovery():
+        return [
+            ["validate"], ["start", "T-01"],
+            ["record", "T-01", "--fail", "--reason", "Check failed"],
+            ["record", "T-01", "--block", "--reason", "Waiting for input"],
+            ["record", "T-01", "--reopen", "--reason", "Input received"],
+            ["start", "T-01"], ["record", "T-01", "--success"], ["status"],
+        ]
+
+    def test_example_recovery(self):
+        if BINARY is None:
+            self.skipTest("pass --binary to replay recovery after building")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("TUNA_")}
+        with tempfile.TemporaryDirectory(prefix="tuna-example-") as root:
+            directory = Path(root) / "recovery"
+            directory.mkdir()
+            env["TUNA_ROOT"] = root
+            for name in ("SPEC.md", "tasks.json"):
+                (directory / name).write_bytes((ROOT / "examples/demo" / name).read_bytes())
+            results = []
+            for args in self.recovery():
+                done = subprocess.run([BINARY, *args, "--slug", "recovery"], cwd=root, env=env,
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+                self.assertEqual((0, b""), (done.returncode, done.stderr), args)
+                envelope = json.loads(done.stdout)
+                self.assertEqual((True, args[0], []), (envelope["ok"], envelope["command"], envelope["errors"]))
+                results.append(envelope["data"])
+            self.assertEqual(["running", "pending", "blocked", "pending", "running", "done"],
+                             [row["status"] for row in results[1:-1]])
+            self.assertEqual(("medium", 1), (results[2]["tier"], results[2]["attempts"]))
+            self.assertIs(True, results[3]["escalate"])
+            self.assertIs(True, results[-1]["complete"])
+            task, = results[-1]["tasks"]
+            self.assertEqual(task, json.loads((directory / "tasks.json").read_bytes())["tasks"][0])
+            entry, = task["reopen_history"]
+            self.assertEqual(("done", 1, "Input received", "Waiting for input", 0),
+                             (task["status"], task["attempts"], entry["reason"],
+                              entry["previous_blocked_reason"], entry["extra_attempts"]))
+
     def test_links_and_installation(self):
         readme = read("README.md")
         for target in relative_targets(readme):
@@ -367,6 +447,11 @@ class Documentation(unittest.TestCase):
         self.assertIn("linux-amd64", downloads)
         self.assertLessEqual(downloads, ARTIFACTS)
         self.assertIn("sha256sum --ignore-missing -c SHA256SUMS", install)
+        self.assertIn("git clone --branch development --single-branch", install)
+        self.assertIn('-DTUNA_COMMIT="$(git rev-parse HEAD)"', install)
+        guide = read("docs/installation.md")
+        self.assertEqual(ARTIFACTS, set(re.findall(r"`tuna-dev-([a-z0-9.-]+)`", guide)))
+        self.assertIn("sha256sum --strict --check SHA256SUMS", guide)
 
     def test_canonical_schema(self):
         readme = read("README.md")

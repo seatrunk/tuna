@@ -8,9 +8,20 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 
 ## [Unreleased]
 
+**Target `v2.0.0`** · C17 candidates identify themselves as `dev` with a full commit.
+The latest published version is `v1.3.0`.
+
+### Breaking changes
+
+- A plan with a repository-wide scope and an independent file claim can now fail validation with `SCOPE_COLLISION`. Narrow the scope or declare a genuine dependency before switching.
+- Writes enforce file identity, ownership and input limits. Some existing workspaces need permission or layout changes.
+- The [migration guide](docs/migration.md) covers the compatibility checks and recovery procedure. Existing valid plans use the same JSON structure.
+
 ### Added
 
 - Native macOS and Windows arm64 support.
+- Five candidate binaries with a checksum manifest, build records, an SPDX 2.3 inventory and repeat builds on each runner.
+- [Installation instructions](docs/installation.md) and [runnable examples](docs/examples.md).
 - Resource limits for input size, JSON nesting, and memory, reported with exit code `2`.
 - `THIRD_PARTY_NOTICES.md` and `docs/architecture.md`.
 
@@ -24,7 +35,6 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 - Malformed dependencies, scopes or attempt counters needed for a transition now stop that write with exit code `2`. Formatted replacements also have to fit the 256 MiB input limit.
 - POSIX writers require ownership of the plan and lock. Windows writers need directory listing access.
 - Responses replace invalid UTF-8 bytes in raw strings while preserving the original values on disk. Invalid Unicode in root and task member names now stops parsing before names can be merged.
-- Repository-root scopes (`.` and `./`) now overlap all declared paths. Plans relying on their previous literal interpretation may need narrower scopes or explicit dependencies.
 - I/O errors after `tasks.json` has been replaced now say that the new state is already visible.
 
 ### Fixed
@@ -72,7 +82,7 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 - Exclusive OS file locking and atomic persistence on Linux and Windows.
 - Lossless round-trip of unknown `tasks.json` fields.
 
-[Unreleased]: https://github.com/seatrunk/tuna/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/seatrunk/tuna/compare/v1.3.0...development
 [1.3.0]: https://github.com/seatrunk/tuna/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/seatrunk/tuna/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/seatrunk/tuna/compare/v1.0.0...v1.1.0

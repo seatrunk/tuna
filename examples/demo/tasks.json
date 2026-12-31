@@ -1,0 +1,14 @@
+{
+  "spec_id": "SPEC-001",
+  "tasks": [
+    {
+      "id": "T-01",
+      "depends_on": [],
+      "files_scope": ["src/hello/"],
+      "verification": "ctest --test-dir build -R hello",
+      "status": "pending",
+      "attempts": 0,
+      "tier": "low"
+    }
+  ]
+}

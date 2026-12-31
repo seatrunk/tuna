@@ -4,6 +4,11 @@ Tuna is a single-process C17 command-line program. Each invocation reads its
 input, runs one command, writes one result, and exits. It has no daemon, network
 access, database, or background work.
 
+The CMake project version records the release target. The CLI reports the
+embedded `TUNA_VERSION` and `TUNA_COMMIT` instead. For a development package,
+those values are `dev` and the full source revision. See
+[distribution](../packaging/README.md) for how the build is identified.
+
 ## Source layout
 
 | Path | Responsibility |
@@ -20,6 +25,10 @@ access, database, or background work.
 
 ## Command flow
 
+`version` and `--version` bypass the plan and lock entirely. The other
+commands follow these steps.
+
+
 1. Parse and validate the command line. Usage errors stop here, before any plan
    file is opened.
 2. Load `tasks.json`. `start` and `record` first check the file, take the lock,
@@ -32,6 +41,15 @@ access, database, or background work.
 
 The result is written after the state is saved, so a failed stdout write does not
 undo a change.
+
+## Scope compatibility
+
+The path check is lexical and case-sensitive. A directory covers descendants
+on component boundaries. A normalized root scope covers every path. Two
+independent unfinished tasks with overlapping scopes violate the plan.
+A claim also checks the candidate against active tasks under the lock.
+A caller must still validate the complete plan before scheduling. See the
+[migration example](migration.md#root-scopes) for the change from v1.3.0.
 
 ## Data and memory
 
@@ -86,7 +104,7 @@ follow links to regular files.
 - `faults` makes allocation, locking, writing, and renaming fail at chosen points.
 - `releasecheck` validates changelog parsing and release metadata.
 
-Linux CI also checks the repository against the executable with
+Linux CI also checks the documentation and repository against the executable with
 `tests/test_repository.py`. See [the test guide](../tests/README.md).
 
 `stress` and `faults` use `tuna_test`, which is the same program with test hooks.

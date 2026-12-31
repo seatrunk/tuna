@@ -5,11 +5,11 @@
 <h1 align="center">tuna</h1>
 
 <p align="center">
-  <strong>Deterministic contract gate for multi-agent workflows: frozen specs, collision-free scopes, atomic claims, and a no-LLM circuit breaker in one self-contained binary.</strong>
+  <strong>Check a task plan, claim work atomically and record the result from a single command-line tool.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/seatrunk/tuna/actions/workflows/ci.yml"><img src="https://github.com/seatrunk/tuna/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
+  <a href="https://github.com/seatrunk/tuna/actions/workflows/ci.yml?query=branch%3Adevelopment"><img src="https://github.com/seatrunk/tuna/actions/workflows/ci.yml/badge.svg?branch=development" alt="CI status" /></a>
   <img src="https://img.shields.io/badge/C-17-00599C?style=flat-square&logo=c" alt="C17" />
   <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-1f2937?style=flat-square" alt="Platforms: Linux, Windows, macOS" />
   <img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue?style=flat-square" alt="License: AGPL-3.0-only" />
@@ -18,6 +18,9 @@
 <p align="center">
   <a href="#why-tuna">Why Tuna?</a> ·
   <a href="#quickstart-60-seconds">Quickstart</a> ·
+  <a href="docs/installation.md">Install</a> ·
+  <a href="docs/migration.md">Upgrade</a> ·
+  <a href="docs/examples.md">Examples</a> ·
   <a href="#reference">Reference</a> ·
   <a href="#building-and-testing">Building</a> ·
   <a href="#versioning--releases">Releases</a> ·
@@ -25,6 +28,11 @@
 </p>
 
 ---
+
+**C17 candidate for `v2.0.0`** · The `development` build reports `dev` and its commit.
+The [published release](https://github.com/seatrunk/tuna/releases/tag/v1.3.0) is still `v1.3.0`.
+Read the [compatibility notes](docs/migration.md#compatibility) before switching writers.
+In particular, `.` and `./` now claim the whole repository.
 
 ## Why Tuna?
 
@@ -69,30 +77,43 @@ SPEC.md + tasks.json
 
 ### 1. Install
 
-The latest published release, `v1.3.0`, ships `linux/amd64`, `linux/arm64`, and `windows/amd64` binaries plus `SHA256SUMS`, build provenance attestations, and the `tuna version` / `tuna --version` commands. Download the Linux binary, verify it against `SHA256SUMS`, and put it on your `PATH`:
+To try C17 from source, use CMake 3.21 or newer, Ninja, Git and a C17 compiler.
+The following commands select the candidate for this shell. Use a fresh directory.
 
 ```bash
-TAG=v1.3.0   # use the latest release tag
+set -eu
+git clone --branch development --single-branch https://github.com/seatrunk/tuna.git
+cd tuna
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+  -DTUNA_COMMIT="$(git rev-parse HEAD)"
+cmake --build build --target tuna
+export PATH="$PWD/build:$PATH"
+tuna version
+```
+
+Check that the reported commit matches the revision you intended to use. For
+prebuilt C17 binaries see [install a candidate](docs/installation.md#download-a-candidate).
+The [migration guide](docs/migration.md) covers existing plans and rollback.
+
+For the published **v1.3.0** Linux x86-64 binary, run this alternative in a
+separate shell and an empty directory with GNU coreutils.
+
+```bash
+set -eu
+TAG=v1.3.0
 BASE="https://github.com/seatrunk/tuna/releases/download/${TAG}"
 curl -fsSLO "${BASE}/tuna-${TAG}-linux-amd64"
 curl -fsSLO "${BASE}/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS
-install -D -m 0755 "tuna-${TAG}-linux-amd64" "$HOME/.local/bin/tuna"
+mkdir bin
+install -m 0755 "tuna-${TAG}-linux-amd64" bin/tuna
+export PATH="$PWD/bin:$PATH"
+tuna version
 ```
 
-On Windows use `tuna-${TAG}-windows-amd64.exe` and compare `Get-FileHash -Algorithm SHA256` with the matching line in `SHA256SUMS`. Make sure `$HOME/.local/bin` is on your `PATH`.
-
-`v1.3.0` predates the C17 implementation in this source tree. To run the current source, build it with CMake 3.21 or newer, Ninja, and a C17 compiler:
-
-```bash
-git clone https://github.com/seatrunk/tuna.git
-cd tuna
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build build
-cmake --install build --prefix "$HOME/.local"
-```
-
-See [Building and Testing](#building-and-testing) for compilers, options, and tests.
+The example below works with both versions. Start in an empty working directory
+with `TUNA_ROOT` unset. You can also copy the [example files](examples/demo)
+into `.agent-ops/demo/`.
 
 ### 2. Create a minimal workspace
 
@@ -132,7 +153,7 @@ With no `max_attempts` at the root or task level, the effective limit defaults t
 
 ### 3. Run the complete loop
 
-Every command prints a single-line JSON envelope on stdout, except exit-`2` usage errors (empty stdout and a plain-text message on stderr). The JSON shown after each `#` is the real output for this example (`started_at` reflects the actual UTC time of your run, truncated to the second).
+Each successful command prints a single line of JSON on stdout. See [exit codes](#exit-codes) for failures. The JSON shown after each `#` is the real output for this example (`started_at` reflects the actual UTC time of your run, truncated to the second).
 
 ```bash
 tuna validate --slug demo
@@ -198,7 +219,7 @@ There is no `help` command or `--help` flag; this reference documents every comm
 
 ### Commands
 
-All six commands emit a JSON envelope on stdout (except exit-`2` usage errors). The five plan commands accept `--slug`, `--root`, `--tasks`, and `--spec` as described above; `version` accepts none.
+All six commands use the same JSON envelope for success and domain errors. The five plan commands accept `--slug`, `--root`, `--tasks`, and `--spec` as described above; `version` accepts none.
 
 #### 1. `tuna validate`
 
@@ -445,7 +466,7 @@ If a mutation fails before the rename, `tasks.json` is unchanged. After the rena
 | `tasks.json` size | 256 MiB |
 | JSON nesting | 10,000 levels |
 | `SPEC.md` header line | less than 64 KiB |
-| Memory managed by one Tuna process | 8 GiB |
+| Arena space per Tuna process | 8 GiB |
 
 Exceeding a limit returns exit `2`. These are safety ceilings, not recommended plan sizes.
 
@@ -453,7 +474,7 @@ Exceeding a limit returns exit `2`. These are safety ceilings, not recommended p
 
 ### Output Envelope, Exit Codes, and Error Catalog
 
-Every command writes a single-line JSON object to stdout with four top-level keys: `ok`, `command`, `data`, and `errors`, except exit-`2` usage errors, which leave stdout empty. `errors` is always an array (`[]` on success). The encoding does not escape HTML characters.
+On exit `0` or `1`, read a single JSON object with the keys `ok`, `command`, `data` and `errors` from stdout. On exit `2`, read stderr and discard any partial stdout. `errors` is always an array (`[]` on success). The encoding does not escape HTML characters.
 
 ```json
 {
@@ -480,7 +501,7 @@ The example above is pretty-printed for readability; real output is compact on o
 | **`1`** | Domain rule violation | JSON envelope (`"ok": false`, `errors` list) | Empty |
 | **`2`** | Usage error, invalid flag/value, missing or unreadable file, malformed JSON, malformed `reopen_history`, resource limit, or I/O failure | Empty (may be partial if writing stdout fails) | Plain-text message |
 
-#### Closed Error Code Catalog (v1)
+#### Closed Error Code Catalog
 
 | Code | Command(s) | Condition |
 | :--- | :--- | :--- |
@@ -505,7 +526,7 @@ The example above is pretty-printed for readability; real output is compact on o
 
 ---
 
-### Out of Scope (v1)
+### Out of Scope
 
 - Network calls, LLM integration, cost calculation, or model mapping.
 - Actually running the `verification` commands.
@@ -557,17 +578,19 @@ See the [architecture](docs/architecture.md), [benchmark method](bench/README.md
 
 ## Versioning & Releases
 
-Tuna follows [Semantic Versioning](https://semver.org/). In the `1.x` series, the versioned contract consists of the `tasks.json` schema, the JSON output envelope, the closed error code catalog, and the exit codes `0`, `1`, and `2`. User-visible changes are recorded in [`CHANGELOG.md`](CHANGELOG.md) in Keep a Changelog format, and each tag `vX.Y.Z` publishes release notes extracted from that file.
+Tuna follows [Semantic Versioning](https://semver.org/). The public contract
+covers the plan schema, command results, JSON envelope, error codes, exit codes
+and task transitions. See the [changelog](CHANGELOG.md) for user-visible changes.
 
-The published `v1.3.0` binaries come from the earlier Go implementation and cover three platforms:
+| Build | Identity | Available binaries |
+| --- | --- | --- |
+| [Published v1.3.0](https://github.com/seatrunk/tuna/releases/tag/v1.3.0) | Tagged Go build | Linux x86-64 and ARM64, Windows x86-64 |
+| [C17 candidate](packaging/README.md) | `dev` plus full commit, target `v2.0.0` | Linux and Windows x86-64 and ARM64, macOS universal |
 
-| Platform | Artifact |
-| :--- | :--- |
-| `linux/amd64` | `tuna-<tag>-linux-amd64` |
-| `linux/arm64` | `tuna-<tag>-linux-arm64` |
-| `windows/amd64` | `tuna-<tag>-windows-amd64.exe` |
-
-The `v1.3.0` release includes a `SHA256SUMS` file covering all three binaries, and the artifacts carry GitHub build provenance attestations generated from the tagged build. See [`CHANGELOG.md`](CHANGELOG.md) for the version history.
+CMake records the target version. A development push creates a `tuna-dev`
+workflow artifact. Only a separate release tag can trigger publication.
+The [installation guide](docs/installation.md) explains how to verify the
+binary, build record and checksums for the selected revision.
 
 ---
 
@@ -595,6 +618,6 @@ Thank you to everyone who has contributed to Tuna.
 
 Copyright (C) 2026 Ricardo Margalho
 
-Tuna is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License](LICENSE.md), version 3 only (`AGPL-3.0-only`). No later version applies. Tuna is distributed without any warranty; see the license for details.
+The C17 source and candidate are licensed under the [GNU Affero General Public License](LICENSE.md), version 3 only (`AGPL-3.0-only`). Tuna is distributed without any warranty. See the license for details.
 
 Releases up to and including `v1.3.0` were published under the MIT License and remain available under it. That notice and the third-party licenses are preserved in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

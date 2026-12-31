@@ -1,5 +1,9 @@
 # Distribution
 
+The CMake project targets `v2.0.0`. The untagged artifact is called `tuna-dev`.
+Identify the exact build by commit, workflow run, artifact digest and executable
+SHA-256. See [installation](../docs/installation.md) for verification commands.
+
 The [release workflow](../.github/workflows/release.yml) builds the following
 development candidates on a push to `development`. It never publishes that push.
 
@@ -29,6 +33,20 @@ On macOS use `shasum -a 256 -c SHA256SUMS`. On Windows use
 `Get-FileHash -Algorithm SHA256` on each file and compare the results with the
 manifest. Set the executable bit on the selected Unix file after extraction if
 needed. The build record identifies the exact revision and tool versions.
+
+## Publication boundary
+
+A push to `development` runs CI separately. Check CI, Release and Performance
+on the same commit, including the comparison against the external v1.3.0
+reference. Expect the duplicate suite and publish jobs in Release to be
+skipped on that push. The assembled artifact has a 14-day retention setting.
+A manual rehearsal also keeps the `dev` identity and cannot publish.
+
+For an approved stable release, first finalize the matching dated changelog
+section and verify the extracted notes with `releasecheck`. The release
+workflow embeds the tag in place of `dev` and rebuilds the artifacts.
+Recheck those hashes independently. Renaming a candidate does not change
+its embedded version.
 
 A development checksum verifies consistency with its manifest. The macOS
 ad hoc signature permits local loading and carries no publisher identity.

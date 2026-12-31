@@ -1,6 +1,7 @@
 # Third-Party and Historical Notices
 
-Tuna is licensed under the GNU Affero General Public License, version 3 only.
+The Tuna C17 code and candidate binaries targeting `v2.0.0` use the GNU Affero
+General Public License, version 3 only (`AGPL-3.0-only`).
 See [`LICENSE.md`](LICENSE.md). The notices below apply to earlier Tuna releases
 and to third-party material, and do not change the license of Tuna itself.
 

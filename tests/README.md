@@ -32,6 +32,14 @@ Linux x86-64 CI additionally runs `python3 tests/readers.py build/tuna` against 
 
 For address, undefined behavior and implicit integer conversion checks on Linux with Clang, configure a separate Debug build with `-DTUNA_SANITIZERS=ON`. Repeat with `-DTUNA_ARENA_ISOLATED=ON` to isolate individual allocations in `tuna_test`. Run CTest in both configurations and also point `contract.py` at each instrumented binary.
 
+## Candidate checks
+
+The [Quickstart](../README.md#quickstart-60-seconds) and [demo](../examples/demo)
+share the same SPEC and task. Repository tests check the source version against
+the documented target and check local documentation links. With `--binary`,
+the tests also replay the six commands and verify the
+[recovery example](../docs/examples.md) on a separate temporary copy.
+
 ## Migration coverage
 
 | Historical checks | Current coverage |

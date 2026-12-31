@@ -23,6 +23,10 @@ The first build is the timing baseline. Supply an earlier executable using
 256, 1,024 and 4,096 tasks. The workflow records the exact options and reference
 digest. The full run and growth comparison use separate runners.
 
+When evaluating a candidate for `v2.0.0`, keep the full revision, run URL and
+package hash with each result. See the [compatibility notes](../docs/migration.md)
+for intentional differences. Compare measurements only after contract checks pass.
+
 The workflow also builds the Linux x86-64 distribution twice with the
 [same script as packaging](../.github/scripts/package-linux.sh). It passes that
 directory as `--candidate out`. The `package` series measures this static musl

@@ -31,6 +31,7 @@ newer:
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure --no-tests=error
+python3 tests/test_repository.py --binary build/tuna
 ```
 
 For changes to memory handling, parsing, or persistence, also run the tests with
@@ -48,6 +49,18 @@ To check the structure of the changelog, run:
 build/releasecheck --check-changelog CHANGELOG.md
 ```
 
+## Compatibility
+
+Development targets `v2.0.0`. Keep the CMake project version, README and
+[unreleased notes](CHANGELOG.md#unreleased) aligned. Keep the default binary
+identity at `dev`. See [distribution](packaging/README.md) for release metadata.
+
+Use synthetic data in tests, examples, reports and pull requests. Exercise the
+[documented migration](docs/migration.md) when changing plan semantics. Check
+the exit code, response and saved bytes. The [test guide](tests/README.md)
+explains how to compare an existing reference executable. The regular build
+and tests require no historical toolchain.
+
 ## Required checks
 
 Every pull request must pass CI before merging. CI covers Linux, Windows, and
@@ -58,6 +71,9 @@ macOS on x64 and arm64, plus sanitizers and static analysis.
 - Update `CHANGELOG.md` under the `Unreleased` section for user-visible
   changes.
 - Update `README.md` when behavior, flags, schemas, or examples change.
+- Keep the [demo files](examples/demo) in sync with the Quickstart. For
+  incompatible changes, document detection, remediation and rollback.
+- Preserve the [license](LICENSE.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## AI-assisted contributions
 
