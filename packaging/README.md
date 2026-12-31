@@ -42,9 +42,18 @@ reference. Expect the duplicate suite and publish jobs in Release to be
 skipped on that push. The assembled artifact has a 14-day retention setting.
 A manual rehearsal also keeps the `dev` identity and cannot publish.
 
-For an approved stable release, first finalize the matching dated changelog
-section and verify the extracted notes with `releasecheck`. The release
-workflow embeds the tag in place of `dev` and rebuilds the artifacts.
+Before an approved stable release, check the following on the exact revision.
+
+1. Match the proposed tag, without its leading `v`, to the project version in
+   [CMakeLists.txt](../CMakeLists.txt). This comparison is manual. The workflow
+   checks the tag against the changelog.
+2. Confirm the supported versions in the [security policy](../SECURITY.md).
+   Update the stable download links and migration guidance for publication.
+3. Finalize the dated [changelog](../CHANGELOG.md) section and inspect the
+   extracted notes with `build/releasecheck --tag "$TAG" --changelog CHANGELOG.md`.
+   Use plain file names or absolute URLs in extracted notes.
+
+The release workflow embeds the tag in place of `dev` and rebuilds the artifacts.
 Recheck those hashes independently. Renaming a candidate does not change
 its embedded version.
 

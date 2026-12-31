@@ -6,6 +6,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 Under Semantic Versioning, the versioned contract consists of the `tasks.json` schema, the JSON output envelope, the closed error code catalog, and the exit codes `0`, `1`, and `2`.
 
+See [installation](docs/installation.md), [migration](docs/migration.md)
+and [examples](docs/examples.md) for the C17 candidate.
+
 ## [Unreleased]
 
 **Target `v2.0.0`** · C17 candidates identify themselves as `dev` with a full commit.
@@ -15,13 +18,13 @@ The latest published version is `v1.3.0`.
 
 - A plan with a repository-wide scope and an independent file claim can now fail validation with `SCOPE_COLLISION`. Narrow the scope or declare a genuine dependency before switching.
 - Writes enforce file identity, ownership and input limits. Some existing workspaces need permission or layout changes.
-- The [migration guide](docs/migration.md) covers the compatibility checks and recovery procedure. Existing valid plans use the same JSON structure.
+- The migration guide in `docs/migration.md` covers the compatibility checks and recovery procedure. Existing valid plans use the same JSON structure.
 
 ### Added
 
 - Native macOS and Windows arm64 support.
 - Five candidate binaries with a checksum manifest, build records, an SPDX 2.3 inventory and repeat builds on each runner.
-- [Installation instructions](docs/installation.md) and [runnable examples](docs/examples.md).
+- Installation instructions in `docs/installation.md` and runnable examples in `docs/examples.md`.
 - Resource limits for input size, JSON nesting, and memory, reported with exit code `2`.
 - `THIRD_PARTY_NOTICES.md` and `docs/architecture.md`.
 

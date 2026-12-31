@@ -78,7 +78,9 @@ SPEC.md + tasks.json
 ### 1. Install
 
 To try C17 from source, use CMake 3.21 or newer, Ninja, Git and a C17 compiler.
-The following commands select the candidate for this shell. Use a fresh directory.
+Start a separate Bash session in a fresh directory for this Quickstart.
+The install commands enable `set -eu`, so a failed command can close that
+session. The path change lasts for that session only.
 
 ```bash
 set -eu

@@ -30,9 +30,11 @@ The individual build jobs produce intermediate artifacts.
 The example below uses Bash, an authenticated GitHub CLI with read access to
 Actions, GNU coreutils, unzip and Python 3 on Linux x86-64. Start in an empty
 directory. Set `REV` to the expected 40-character commit and `RUN` to the
-numeric run ID before executing the commands.
+numeric run ID before executing the commands. Include the parentheses in
+both Bash examples so each runs in a subshell.
 
 ```bash
+(
 set -euo pipefail
 [[ "$REV" =~ ^[0-9a-f]{40}$ && "$RUN" =~ ^[0-9]+$ ]]
 api=repos/seatrunk/tuna/actions
@@ -70,6 +72,7 @@ print(digest, binary.name)
 PY
 chmod 0700 tuna-dev-linux-amd64
 ./tuna-dev-linux-amd64 version
+)
 ```
 
 Check for `dev`, the full commit and `linux/amd64` in the output. The archive
@@ -90,6 +93,7 @@ With a local clone, a clean checkout of the reviewed commit and the
 [build prerequisites](../README.md#building-and-testing), use a fresh build directory.
 
 ```bash
+(
 set -eu
 test "$(git rev-parse HEAD)" = "$REV"
 test -z "$(git status --porcelain)"
@@ -99,6 +103,7 @@ ctest --test-dir build --output-on-failure --no-tests=error
 python3 tests/test_repository.py --binary build/tuna
 cmake --install build --prefix "$PWD/build/stage"
 "$PWD/build/stage/bin/tuna" version
+)
 ```
 
 Local compilers and runtime libraries can produce different bytes from the

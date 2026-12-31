@@ -1,7 +1,8 @@
 # Task examples
 
 Use a verified executable named `tuna` in the current shell. Run the setup
-from the repository root in Bash. Only disposable copies of the
+from the repository root in a fresh Bash session. The setup enables
+`set -eu`, so an error can close that session. Only disposable copies of the
 [example SPEC](../examples/demo/SPEC.md) and [plan](../examples/demo/tasks.json)
 will change.
 

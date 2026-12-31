@@ -34,9 +34,11 @@ the revised plan before scheduling.
 2. In Bash, point `PLAN` at that snapshot directory and set `OLD` and `NEW`
    to absolute executable paths. The following example makes two independent
    copies. It stops on the first failure or difference and leaves the copies
-   available for inspection.
+   available for inspection. Run the entire block including the parentheses
+   to keep the error handling inside a subshell.
 
 ```bash
+(
 set -euo pipefail
 umask 077
 work=$(mktemp -d)
@@ -50,6 +52,7 @@ for op in validate next status; do
   "$NEW" "$op" --root "$work/new" --slug check > "$work/new/$op.json"
   diff -u "$work/old/$op.json" "$work/new/$op.json"
 done
+)
 ```
 
 3. Inspect any differences in error codes, task order, scopes, counters,
