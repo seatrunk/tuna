@@ -185,7 +185,7 @@ jobs:
           set -euo pipefail
           python3 packaging/distribution.py assemble incoming dist
           cd dist
-          sha256sum --check --strict SHA256SUMS
+          sha256sum --strict --check SHA256SUMS
           echo "checksums=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -242,7 +242,7 @@ jobs:
             object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$oid" --jq '.object')
           done
           jq -e --arg sha "$GITHUB_SHA" '.type == "commit" and .sha == $sha' <<< "$object"
-          printf '%s  %s\n' "$NOTES_SHA" notes/release-notes.md "$SUMS_SHA" dist/SHA256SUMS | sha256sum --check --strict -
+          printf '%s  %s\n' "$NOTES_SHA" notes/release-notes.md "$SUMS_SHA" dist/SHA256SUMS | sha256sum --strict --check -
           cd dist
           test -z "$(find . -mindepth 1 ! -type f -print -quit)"
           export LC_ALL=C
@@ -251,7 +251,7 @@ jobs:
             "tuna-$GITHUB_REF_NAME-"{windows-amd64,windows-arm64}.exe | sort > ../expected-files
           diff -u ../expected-files <(cut -c67- SHA256SUMS)
           diff -u ../expected-files <(find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort)
-          sha256sum --check --strict SHA256SUMS
+          sha256sum --strict --check SHA256SUMS
       - name: Sign the binaries, SBOM, licenses, provenance and checksums
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         id: attest

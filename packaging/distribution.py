@@ -91,7 +91,7 @@ def toolchain(target):
 
 
 def lto_for(target):
-    return "full" if target.startswith("linux-") else "off"
+    return "off" if target == "darwin-universal" else "full"
 
 
 def compile_one(folder, target, cc, apple_arch=None):
@@ -114,7 +114,7 @@ def compile_one(folder, target, cc, apple_arch=None):
         # certificate, timestamping service or distribution identity is used.
         options.extend([f"-DCMAKE_OSX_ARCHITECTURES={apple_arch}", "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0",
                         "-DCMAKE_OSX_SYSROOT=" + output("xcrun", "--sdk", "macosx", "--show-sdk-path"),
-                        "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-no_uuid,-adhoc_codesign,-x"])
+                        "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-adhoc_codesign,-x"])
     options.append("-DCMAKE_C_FLAGS=" + " ".join(f'"{flag}"' if " " in flag else flag for flag in flags))
     execute("cmake", "-S", ROOT, "-B", folder, "-G", "Ninja", *options)
     execute("cmake", "--build", folder, "--target", "tuna", "--parallel", "3")
