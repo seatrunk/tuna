@@ -43,6 +43,7 @@ The latest published version is `v1.3.0`.
 
 ### Fixed
 
+- Handle a first-use race between two macOS writers when one creates `tasks.lock` and the other sees `ENOENT`. The second writer can open the same lock without repeating a state transition.
 - Retry transient Windows file contention (`ERROR_ACCESS_DENIED` and `ERROR_SHARING_VIOLATION`) when opening `tasks.json` or `SPEC.md` and when renaming the atomic write, every 10 ms for up to 1 s; on Linux and macOS each operation is attempted once.
 
 ## [1.3.0] - 2026-12-22

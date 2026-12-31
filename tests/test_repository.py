@@ -306,6 +306,20 @@ class SourceTree(unittest.TestCase):
         self.assertIn(read(directory / "LICENSE").strip(), notices)
         self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", read("LICENSE.md"))
 
+    def test_setup_release_links(self):
+        # Render the proposed release header without making a tag or publishing assets.
+        tag = "v" + match(r"^project\(tuna VERSION (\d+\.\d+\.\d+) LANGUAGES C\)$",
+                          read("CMakeLists.txt"))
+        output = subprocess.check_output(
+            [sys.executable, ROOT / "packaging/installer.py", tag], encoding="utf-8", cwd=ROOT)
+        base = f"https://github.com/seatrunk/tuna/releases/download/{tag}"
+        self.assertIn(f"({base}/tuna-{tag}-setup.zip)", output)
+        self.assertIn(f"({base}/SHA256SUMS)", output)
+        for doc in ("installation", "migration"):
+            self.assertIn(f"/blob/{tag}/docs/{doc}.md)", output)
+        for entry in ("install.cmd", "sh install.sh", "INSTALL.txt", "tuna version"):
+            self.assertIn(entry, output)
+
     def test_distribution_inputs(self):
         source = read("packaging/distribution.py")
         # Read literal declarations without importing code that builds packages.

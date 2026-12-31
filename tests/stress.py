@@ -170,21 +170,32 @@ class Processes(contract.Case):
     def test_root_and_file_cannot_both_start(self):
         for root in (".", "./", "././", ".//."):
             with self.subTest(root=root):
-                rows = [task("root", files_scope=[root]), task("file", files_scope=["!first/a.c"])]
-                self.write(self.tasks, plan(*rows))
-                results = parallel(rows, lambda row: self.invoke("start", row["id"], TUNA_HOLD_MS="15"))
-                responses = [self.envelope(result, "start", (0, 1)) for result in results]
-                self.assertEqual(1, sum(response["ok"] for response in responses))
-                winner = 0 if responses[0]["ok"] else 1
-                loser = 1 - winner
-                error = responses[loser]["errors"][0]
-                self.assertEqual(("SCOPE_COLLISION", rows[loser]["id"]), (error["code"], error["task_id"]))
-                data = responses[winner]["data"]
-                self.recent(data["started_at"])
-                rows[winner].update(status="running", started_at=data["started_at"])
-                self.assertEqual(rows[winner], data)
-                self.assertEqual(plan(*rows), self.load())
-                self.clean_directory()
+                self.assert_root_race(root)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin concurrent sentinel creation")
+    def test_macos_concurrent_first_lock_open(self):
+        for iteration in range(30):
+            with self.subTest(iteration=iteration):
+                self.fresh()
+                self.assertFalse(os.path.lexists(self.lock))
+                self.assert_root_race(".")
+
+    def assert_root_race(self, root):
+        rows = [task("root", files_scope=[root]), task("file", files_scope=["!first/a.c"])]
+        self.write(self.tasks, plan(*rows))
+        results = parallel(rows, lambda row: self.invoke("start", row["id"], TUNA_HOLD_MS="15"))
+        responses = [self.envelope(result, "start", (0, 1)) for result in results]
+        self.assertEqual(1, sum(response["ok"] for response in responses))
+        winner = 0 if responses[0]["ok"] else 1
+        loser = 1 - winner
+        error = responses[loser]["errors"][0]
+        self.assertEqual(("SCOPE_COLLISION", rows[loser]["id"]), (error["code"], error["task_id"]))
+        data = responses[winner]["data"]
+        self.recent(data["started_at"])
+        rows[winner].update(status="running", started_at=data["started_at"])
+        self.assertEqual(rows[winner], data)
+        self.assertEqual(plan(*rows), self.load())
+        self.clean_directory()
 
     def test_readers_see_a_serial_history(self):
         # Keep concurrency bounded on small native and sanitizer runners.

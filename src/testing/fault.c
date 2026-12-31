@@ -23,7 +23,10 @@
 static const char *const names[] = {
     "alloc", "stat", "open", "read", "lock_open", "lock_acquire", "lock_metadata",
     "lock_held", "temp_create", "temp_mode", "temp_write", "temp_short_write",
-    "temp_sync", "temp_close", "rename", "after_rename", "directory_sync", "stdout_write"
+    "temp_sync", "temp_close", "rename", "after_rename", "directory_sync", "stdout_write",
+#ifdef __APPLE__
+    "lock_enoent",
+#endif
 };
 
 _Static_assert(sizeof(names) / sizeof(*names) == TUNA_FAULT_COUNT, "update fault names");

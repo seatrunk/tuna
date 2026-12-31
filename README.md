@@ -431,7 +431,7 @@ Idempotent successes that do not rewrite the file: `record --review` on `in_revi
    - **Windows:** `LockFileEx` with `LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY`
 3. They poll every `10 ms` for up to `2 s`; if time runs out, they return exit `1` with `LOCK_TIMEOUT`.
 4. They read `tasks.json` again inside the lock, apply the change, write and sync a `.tuna-*` temporary file in the same directory, and rename it over `tasks.json`. Linux and macOS then sync the directory; Windows requests a write-through move.
-5. On Windows, opening `tasks.json` or `SPEC.md` and the final rename are retried when the OS returns `ERROR_ACCESS_DENIED` (`5`) or `ERROR_SHARING_VIOLATION` (`32`), waiting `10 ms` between attempts up to a `1 s` deadline before returning the error. On Linux and macOS, each operation is attempted once with no retry.
+5. On Windows, opening `tasks.json` or `SPEC.md` and the final rename are retried when the OS returns `ERROR_ACCESS_DENIED` (`5`) or `ERROR_SHARING_VIOLATION` (`32`), waiting `10 ms` between attempts up to a `1 s` deadline before returning the error. On Linux and macOS these reads and the final rename are attempted once. On macOS only, if opening `tasks.lock` with creation enabled returns `ENOENT`, Tuna tries once to open the existing lock in the same directory without creating it. A missing or unsafe lock still stops the write.
 
 Read-only commands (`validate`, `next`, `status`) and `version` never acquire the lock and never write `tasks.json`; `tasks.lock` is only created on demand by `start` / `record`.
 

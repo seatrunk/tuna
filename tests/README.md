@@ -26,6 +26,10 @@ On Windows use a Visual Studio developer shell, `python` and paths ending in `.e
 
 CTest registers the first five suites. Repository and distribution checks are standalone. The distribution targets are `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`, `darwin/amd64` and `darwin/arm64`. Both macOS targets use the same universal executable.
 
+On macOS, the stress suite races first-time writers in fresh directories.
+Fault tests independently exercise the case where the first open of
+`tasks.lock` reports a missing file during concurrent creation.
+
 The instrumented executable is test-only. `TUNA_STATS=1` reports arena and fault counts and [timings](../bench/timings.md). `TUNA_FAIL=point:N` and `TUNA_CRASH=point:N` inject an error or immediate exit at the Nth call. `TUNA_HOLD_MS` delays a lock owner. Run fault experiments in disposable directories. `TUNA_STRESS_ROUNDS` controls start races with 20 contenders per round, defaulting to 20 rounds. The portable reader test uses 144 processes in bounded batches to keep sanitizer memory predictable.
 
 Linux x86-64 CI additionally runs `python3 tests/readers.py build/tuna` against the production binary. A pipe barrier releases 256 readers and a writer together. Each reader starts emitting a snapshot larger than its output pipe. While all 256 processes are still live, another write must succeed. Each in-flight response must contain exactly the state before or after the first write, and a fresh reader must see the second write. This checks concurrent process behavior independently of how the scheduler distributes CPU time.

@@ -78,6 +78,12 @@ the same directory. The lock coordinates Tuna processes only. The identity check
 catch many outside changes, but another program can still write between the check
 and the rename.
 
+On macOS, concurrent creators of the same new lock can encounter
+[`ENOENT` from `openat` with `O_CREAT`](https://github.com/Soph/macos-openat-enoent).
+Tuna then attempts one open of the existing sentinel relative to the same
+directory descriptor. It retains the link, owner and identity checks.
+If the sentinel is missing or unsafe, the operation fails before a write.
+
 The rename is the commit point:
 
 | Failure | State of `tasks.json` |

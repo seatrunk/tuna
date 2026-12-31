@@ -22,6 +22,9 @@ typedef enum tuna_fault_point {
     TUNA_FAULT_AFTER_RENAME,
     TUNA_FAULT_DIRECTORY_SYNC,
     TUNA_FAULT_STDOUT_WRITE,
+#ifdef __APPLE__
+    TUNA_FAULT_LOCK_ENOENT,
+#endif
     TUNA_FAULT_COUNT
 } tuna_fault_point;
 

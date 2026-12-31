@@ -181,9 +181,26 @@ static bool lock_intact(const tuna_file *file) {
            matches(file->dir, TUNA_LOCK_NAME, (uint64_t)status.st_dev, (uint64_t)status.st_ino);
 }
 
+static int create_or_open_lock(int dir, int flags) {
+#ifdef __APPLE__
+    if (TUNA_FAULT(TUNA_FAULT_LOCK_ENOENT)) {
+        errno = ENOENT;
+        return -1;
+    }
+#endif
+    return openat(dir, TUNA_LOCK_NAME, flags | O_CREAT, 0600);
+}
+
 tuna_result tuna_native_lock_open(tuna_file *file) {
-    file->lock = openat(file->dir, TUNA_LOCK_NAME, O_RDWR | O_CREAT | O_CLOEXEC |
-                        O_NOFOLLOW | O_NONBLOCK, 0600);
+    const int flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    file->lock = create_or_open_lock(file->dir, flags);
+#ifdef __APPLE__
+    /* Darwin can report ENOENT when another writer wins first creation.
+     * Open its sentinel once, without creating or replacing anything. */
+    if (file->lock < 0 && errno == ENOENT) {
+        file->lock = openat(file->dir, TUNA_LOCK_NAME, flags);
+    }
+#endif
     if (file->lock < 0) {
         return posix_failure(file, "open", file->lock_path);
     }

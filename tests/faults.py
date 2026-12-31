@@ -21,6 +21,8 @@ BEFORE = ("stat", "open", "read", "lock_open", "lock_acquire", "lock_held",
           "temp_sync", "temp_close", "rename")
 AFTER = ("after_rename", "directory_sync", "stdout_write")
 POINTS = ("alloc", "lock_metadata") + BEFORE + AFTER
+if sys.platform == "darwin":
+    POINTS += ("lock_enoent",)
 CRASH_EXIT = 86
 VISIBLE = b"replacement already visible"
 
@@ -165,6 +167,39 @@ class Faults(Instrumented):
         self.assertGreaterEqual(stats["timings_ns"]["lock_wait"], 1_900_000_000)
         self.assertEqual(0, stats["timings_ns"]["processing"])
         self.assertEqual(0, stats["timings_ns"]["persistence"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin concurrent sentinel creation")
+    def test_lock_enoent_reopens_only_an_existing_safe_sentinel(self):
+        args = ("record", "A", "--success")
+        self.write(self.tasks, plan(task("A", status="running")))
+        self.write(self.lock, b"other writer")
+        sentinel = os.stat(self.lock)
+        result, stats = self.measured(args, TUNA_FAIL="lock_enoent")
+        self.assertEqual((0, b""), (result.code, result.err))
+        self.assertEqual(1, stats["faults"]["lock_enoent"])
+        self.assertEqual(1, stats["faults"]["lock_held"])
+        self.assertTrue(os.path.samestat(sentinel, os.stat(self.lock)))
+        self.assertEqual(plan(task("A", status="done")), self.load())
+
+        for kind in ("missing", "symlink", "hardlink"):
+            with self.subTest(kind=kind):
+                self.setup_plan(task("A", status="running"))
+                before = self.snapshot()
+                other = os.path.join(self.dir, "other")
+                self.write(other, b"untouched")
+                if kind == "symlink":
+                    os.symlink(other, self.lock)
+                elif kind == "hardlink":
+                    os.link(other, self.lock)
+                result, stats = self.measured(args, TUNA_FAIL="lock_enoent")
+                self.assertEqual((2, b""), (result.code, result.out))
+                self.assertIn(b"tasks.lock", result.err)
+                self.assertEqual(1, stats["faults"]["lock_enoent"])
+                self.assertEqual(0, stats["faults"]["lock_acquire"])
+                self.assertEqual(before, self.snapshot())
+                self.assertEqual(b"untouched", self.read(other))
+                if kind == "missing":
+                    self.assertFalse(os.path.lexists(self.lock))
 
     def test_every_allocation(self):
         # Size each sweep from the exact code path in this build. Resize
