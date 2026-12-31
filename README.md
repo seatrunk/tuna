@@ -31,7 +31,7 @@
 Parallel work on a shared codebase fails in predictable ways: two workers touch the same file, a task starts before its dependencies are done, retries pile up silently, concurrent updates overwrite each other, and the plan drifts from the work. **Tuna** closes those gaps with a small deterministic CLI that guards the contract between `SPEC.md` and `tasks.json` and records every transition in an auditable state machine.
 
 - **Frozen contract:** `tuna validate` checks the approved `SPEC.md` header, the matching `spec_id`, required task fields, unique IDs, DAG cycles, normalized file scopes, scope collisions between parallel branches, and verification command syntax — reporting every violation in deterministic order.
-- **Zero file collisions:** `files_scope` paths are normalized (always `/`) and compared for exact or directory-prefix overlap. Both `validate` and `start` refuse scope collisions.
+- **Scope checks** compare declared paths after lexical normalization. Both `validate` and `start` detect exact matches, directory prefixes and repository-wide scopes.
 - **Atomic claims under a kernel lock:** `start` and `record` take an exclusive OS file lock, re-read state inside it, and replace `tasks.json` atomically. When two processes race to claim the same task, exactly one wins.
 - **Tier escalation and a deterministic circuit breaker:** each `--fail` increments `attempts`, escalates `tier` (`low -> medium -> high`), and blocks the task once it reaches its effective `max_attempts`, returning `escalate: true`. No timers, randomness, or model calls are involved.
 - **No LLM, no network, no services:** Tuna is a single C17 program. Its only bundled library is [yyjson](third_party/yyjson/README.md), compiled into the binary. There is no daemon, server, or deployment step. It makes no network calls, knows nothing about models or prompts, and never touches Git branches or commits. It governs only the contract and the state in `tasks.json`.
@@ -216,6 +216,8 @@ tuna validate --spec .agent-ops/my-feature/SPEC.md --tasks .agent-ops/my-feature
 - **Structural integrity:** Required, unique IDs; each task must be an object with a non-empty string `id`; `depends_on` must be an array of strings (or `null`); `depends_on` must point to existing IDs; a valid `status`; `attempts >= 0`; `max_attempts >= 1` at the root and, when present, in the optional per-task `max_attempts` (emitting `INVALID_MAX_ATTEMPTS` with the `task_id` for a task-level value); and `tier` in `{low, medium, high}`.
 - **Cycle detection:** Rejects any cycle in `depends_on` (including self-dependency) and reports the cycle path.
 - **`files_scope` normalization:** Normalizes paths lexically (always `/`), keeps the trailing `/` for directories, and rejects absolute paths, `..`, `:`, `\`, and globs (`*`, `?`, `[`).
+- A scope that normalizes to `.` or `./` covers the entire repository. It overlaps every declared file and directory. This also applies to `next` and `start`. Earlier versions compared these two forms as literal paths.
+- Paths are logical, case-sensitive names on every platform. Tuna does not inspect the working tree for filesystem aliases, symbolic links or case folding. Declare a consistent spelling for shared paths.
 - **Scope collision between parallel tasks:** For every pair `(A, B)` with `status != "done"` and no transitive ancestry relation in the DAG, fails if the paths are equal or if one directory is a prefix of the other.
 - **`verification` syntax:** Static validation; the command is never executed:
   - Non-empty, single-line string (no `\n` or `\r`).
@@ -402,6 +404,7 @@ Idempotent successes that do not rewrite the file: `record --review` on `in_revi
 - `record --fail` and `record --reopen` return exit `2` without changing the plan if an explicit `attempts` is invalid. The value must be a nonnegative signed 64-bit integer.
 - The size limit of 256 MiB applies to both the input file and its formatted replacement, including whitespace. If the replacement would exceed the limit, the original stays in place.
 - A malformed UTF-8 byte in a raw metadata string is preserved in the saved value. The command response uses the Unicode replacement character so stdout stays valid UTF-8.
+- Keys of the root object and each task must be valid Unicode. Malformed UTF-8 bytes and unpaired surrogate escapes there cause exit `2` before a rewrite. This prevents distinct names from collapsing to the same replacement string.
 - **Extra field preservation:** Any field outside Tuna's schema (`title`, `thread`, `branch`, `pr`, `sha`, `covers`, etc.) is kept intact, preserving arbitrary numeric precision and nested structure.
 - **Root formatting:** 2-space indentation, root keys in order `spec_id`, `tasks`, `max_attempts`, then unknown root keys in alphabetical order, and a trailing `\n`.
 - **Canonical formatting:** 2-space indentation, known task keys in this schema order — `id`, `depends_on`, `files_scope`, `verification`, `status`, `attempts`, `tier`, `started_at`, `last_error`, `blocked_reason`, `max_attempts`, `reopen_history` — followed by unknown keys in alphabetical order, and a trailing `\n`.
@@ -424,7 +427,7 @@ Read-only commands (`validate`, `next`, `status`) and `version` never acquire th
 
 - Keep plans on a local filesystem with working exclusive locks and atomic same-directory renames. Network and synchronized folders are not covered by these guarantees.
 - On Linux and macOS, use one OS account for writes to a plan. The account must own the plan and lock files. A new lock is private to the owner. Plan replacement preserves permission bits but does not copy an existing group assignment or POSIX ACLs.
-- On Windows, writers need permission to list the parent directory so they can hold it against renames during the transaction.
+- On Windows, writers need permission to list the parent directory so they can hold it against renames during the transaction. On volumes with persistent ACLs, Tuna supplies the original file’s discretionary access control list (DACL) when creating its replacement. The original owner and auditing rules (SACL) are outside that guarantee.
 - The lock is advisory between Tuna processes. Do not edit `tasks.json` with another program while `start` or `record` is running, and do not delete `tasks.lock`.
 - Readers see the complete old file or the complete new file, not a partial write.
 - `start` and `record` refuse a `tasks.json` or `tasks.lock` that is a symbolic link (or a Windows reparse point), and a `tasks.lock` with extra hard links. Read-only commands follow links to regular files. A linked parent directory is accepted.

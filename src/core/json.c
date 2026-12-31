@@ -82,11 +82,12 @@ static bool append_bytes(char *output, size_t capacity, size_t *used, const char
     return true;
 }
 
-/* Only used if strict parsing failed inside a string. Replace each bad byte
- * or unpaired UTF-16 unit with U+FFFD in the decoded view. Never rewrite a
- * delimiter, control byte or malformed escape. A strict second parse still
- * checks the entire document. Raw values keep their original source spans. */
-static bool normalize_strings(tuna_slice input, char *output, size_t capacity, size_t *used) {
+/* Replace each bad byte or unpaired UTF-16 unit with U+FFFD in the decoded
+ * view. A strict second parse still checks the entire document. Raw values
+ * keep their source spans. In key mode, report the first invalid unit and
+ * return success only for an unmodified token. */
+static bool scan_strings(tuna_slice input, char *output, size_t capacity, size_t *used,
+                         size_t *bad_width) {
     size_t position = 0;
     size_t start = 0;
     bool quoted = false;
@@ -148,6 +149,10 @@ static bool normalize_strings(tuna_slice input, char *output, size_t capacity, s
             position++;
             continue;
         }
+        if (bad_width != NULL) {
+            *bad_width = invalid;
+            return false;
+        }
         if (!append_bytes(output, capacity, used, input.ptr + start, position - start) ||
             !append_bytes(output, capacity, used, "\xef\xbf\xbd", 3)) {
             return false;
@@ -155,8 +160,27 @@ static bool normalize_strings(tuna_slice input, char *output, size_t capacity, s
         position += invalid;
         start = position;
     }
+    if (bad_width != NULL) {
+        return !quoted;
+    }
     return !quoted && start != 0 &&
            append_bytes(output, capacity, used, input.ptr + start, input.len - start);
+}
+
+const char *tuna_key_error(tuna_slice token, bool root) {
+    size_t bad_width = 0;
+    size_t used;
+    /* Syntax is already checked. Only an encoding repair can change the name. */
+    if (scan_strings(token, NULL, 0, &used, &bad_width)) {
+        return NULL;
+    }
+    if (bad_width == 1) {
+        return root ? "invalid UTF-8 in plan root key" : "invalid UTF-8 in task key";
+    }
+    if (bad_width == 6) {
+        return root ? "unpaired surrogate in plan root key" : "unpaired surrogate in task key";
+    }
+    return root ? "invalid plan root key" : "invalid task key";
 }
 
 static yyjson_doc *read_repaired(tuna_slice input, const yyjson_alc *allocator, yyjson_read_err *detail) {
@@ -168,7 +192,7 @@ static yyjson_doc *read_repaired(tuna_slice input, const yyjson_alc *allocator, 
     /* The largest expansion replaces one invalid byte with three UTF-8 bytes.
      * Measure first, then let the reader reuse the exact padded allocation. */
     if (!tuna_size_multiply(input.len, 3, &limit) ||
-        !normalize_strings(input, NULL, limit, &length)) {
+        !scan_strings(input, NULL, limit, &length, NULL)) {
         return NULL;
     }
     if (tuna_size_add(length, YYJSON_PADDING_SIZE, &allocation)) {
@@ -179,7 +203,7 @@ static yyjson_doc *read_repaired(tuna_slice input, const yyjson_alc *allocator, 
         detail->msg = "out of memory";
         return NULL;
     }
-    if (!normalize_strings(input, copy, length, &used) || used != length) {
+    if (!scan_strings(input, copy, length, &used, NULL) || used != length) {
         return NULL;
     }
     memset(copy + length, 0, YYJSON_PADDING_SIZE);

@@ -167,6 +167,25 @@ class Processes(contract.Case):
             self.assertEqual(plan(expected), self.load())
             self.clean_directory()
 
+    def test_root_and_file_cannot_both_start(self):
+        for root in (".", "./", "././", ".//."):
+            with self.subTest(root=root):
+                rows = [task("root", files_scope=[root]), task("file", files_scope=["!first/a.c"])]
+                self.write(self.tasks, plan(*rows))
+                results = parallel(rows, lambda row: self.invoke("start", row["id"], TUNA_HOLD_MS="15"))
+                responses = [self.envelope(result, "start", (0, 1)) for result in results]
+                self.assertEqual(1, sum(response["ok"] for response in responses))
+                winner = 0 if responses[0]["ok"] else 1
+                loser = 1 - winner
+                error = responses[loser]["errors"][0]
+                self.assertEqual(("SCOPE_COLLISION", rows[loser]["id"]), (error["code"], error["task_id"]))
+                data = responses[winner]["data"]
+                self.recent(data["started_at"])
+                rows[winner].update(status="running", started_at=data["started_at"])
+                self.assertEqual(rows[winner], data)
+                self.assertEqual(plan(*rows), self.load())
+                self.clean_directory()
+
     def test_readers_see_a_serial_history(self):
         # Keep concurrency bounded on small native and sanitizer runners.
         # Each read starts a new process and consumes a multi-buffer response.
@@ -384,7 +403,8 @@ def expected_errors(rows):
     def collision(a, b):
         for x in paths(a):
             for y in paths(b):
-                if x == y or (x.endswith("/") and y.startswith(x)) or (y.endswith("/") and x.startswith(y)):
+                if (x in (".", "./") or y in (".", "./") or x == y or
+                        (x.endswith("/") and y.startswith(x)) or (y.endswith("/") and x.startswith(y))):
                     return x, y
         return None
 
@@ -451,7 +471,9 @@ class Graphs(contract.Case):
         scopes = ["a/", "a//./f", "a/f", "a/f/", "./a/f/k", "a/b/", "a/b",
                   "a//b/z", "aa/", "aa/x", "a", "x\u0000y", "x", "\u65e5/", "\u65e5/u"]
         names = ["T%d" % i for i in range(32)]
-        for trial in range(12):
+        for trial in range(18):
+            if trial == 12:
+                scopes.extend([".", "./", ".//.", "././", "!first", ".hidden", ".../"])
             with self.subTest(trial=trial):
                 rows = []
                 for i, name in enumerate(names):
@@ -485,6 +507,50 @@ class Graphs(contract.Case):
                 task("unrelated", files_scope=["treehouse/file"])]
         self.write(self.tasks, plan(*rows))
         self.assertEqual([rows[-1]], self.unchanged(0, "next")[0]["ready"])
+
+    def test_root_scope_diagnostics_in_input_order(self):
+        rows = [task("A", files_scope=["./z//x", "././", ".//."]),
+                task("Z", files_scope=["!first", "z/"]),
+                task("B", files_scope=["b", "a", "a"]),
+                task("C", files_scope=["../bad", "././/.", "./"]),
+                task("D", files_scope=["."], status="done")]
+        self.write(self.tasks, plan(*rows))
+        expected = [
+            ("SCOPE_COLLISION", "A", "scope collision: A (z/x) and Z (z/)"),
+            ("SCOPE_COLLISION", "A", "scope collision: A (./) and B (b)"),
+            ("SCOPE_COLLISION", "A", "scope collision: A (z/x) and C (.)"),
+            ("SCOPE_COLLISION", "Z", "scope collision: Z (!first) and C (.)"),
+            ("SCOPE_COLLISION", "B", "scope collision: B (b) and C (.)"),
+            ("INVALID_PATH", "C", 'invalid files_scope path: "../bad"'),
+        ]
+        errors = self.unchanged(1, "next")[1]
+        self.assertEqual(expected, [(e["code"], e["task_id"], e["message"]) for e in errors])
+
+    def test_root_busy_in_both_directions(self):
+        for a, b, left, right in (
+                (["././", "."], ["!first", "z/"], "./", "!first"),
+                (["./a//b", "z"], ["x", ".//.", "./"], "a/b", "."),
+                (["./d//x", "."], ["!first", "d/"], "d/x", "d/"),
+                (["."], ["./"], ".", "./")):
+            for status in ("running", "in_review", "blocked", "done"):
+                with self.subTest(a=a, b=b, status=status):
+                    # The done intermediary makes the pair related during
+                    # validation. Busy checks must still reject a reservation.
+                    pending = task("P", files_scope=a)
+                    middle = task("M", status="done", depends_on=["P"])
+                    active = task("R", status=status, depends_on=["M"], files_scope=b)
+                    self.write(self.tasks, plan(active, middle, pending))
+                    self.write(self.spec, contract.spec())
+                    self.unchanged(0, "validate", "--spec", self.spec)
+                    data = self.unchanged(0, "next")[0]
+                    if status in ("running", "in_review"):
+                        self.assertEqual([], data["ready"])
+                        errors = self.unchanged(1, "start", "P")[1]
+                        message = 'scope "%s" collides with task "R" scope "%s"' % (left, right)
+                        self.assertEqual([dict(code="SCOPE_COLLISION", task_id="P", message=message)], errors)
+                    else:
+                        self.assertEqual([pending], data["ready"])
+                        self.on(0, "start", "P")
 
     def test_dense_graph_with_shared_directory(self):
         names = ["T%d" % i for i in range(384)]

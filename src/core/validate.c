@@ -52,7 +52,7 @@ static int compare_paths(const void *context, uint32_t a, uint32_t b) {
     const scope_index *index = context;
     const scope_slot *x = &index->slots[a];
     const scope_slot *y = &index->slots[b];
-    int order = tuna_slice_compare(x->path, y->path);
+    int order = tuna_slice_compare(tuna_scope_key(x->path), tuna_scope_key(y->path));
     if (order != 0) {
         return order;
     }
@@ -135,6 +135,10 @@ static tuna_result collect_paths(tuna_arena *arena, scope_index *index, const tu
     return TUNA_OK;
 }
 
+static tuna_slice key_at(const scope_index *index, uint32_t position) {
+    return tuna_scope_key(index->slots[index->order[position]].path);
+}
+
 static void index_ranges(scope_index *index) {
     uint32_t i;
     uint32_t open = TUNA_NONE;
@@ -157,27 +161,28 @@ static void index_ranges(scope_index *index) {
         index->ranges[i - 1].run_end = stop;
         index->ranges[i - 1].next_busy = busy;
     }
-    /* Equal paths form one group. Directory prefixes form nested intervals
-     * in bytewise sort order, so parent links double as a stack. */
+    /* Equal keys form one group. Directory prefixes form nested intervals
+     * in bytewise sort order, so parent links double as a stack. The empty
+     * root key sorts before every path and remains open to the end. */
     i = 0;
     while (i < index->count) {
         scope_range *range = &index->ranges[i];
-        tuna_slice path = index->slots[index->order[i]].path;
+        tuna_slice key = key_at(index, i);
         uint32_t end = i;
-        while (open != TUNA_NONE && !tuna_slice_has_prefix(path, index->slots[index->order[open]].path)) {
+        while (open != TUNA_NONE && !tuna_slice_has_prefix(key, key_at(index, open))) {
             index->ranges[open].through = i;
             open = index->ranges[open].parent;
         }
         range->parent = open;
         range->busy_above = open != TUNA_NONE &&
             (index->ranges[open].busy_above || index->ranges[open].next_busy < index->ranges[open].end);
-        while (end < index->count && tuna_slice_equal(index->slots[index->order[end]].path, path)) {
+        while (end < index->count && tuna_slice_equal(key_at(index, end), key)) {
             index->slots[index->order[end]].group = i;
             end++;
         }
         range->end = end;
         range->through = end;
-        if (tuna_is_dir(path)) {
+        if (key.len == 0 || tuna_is_dir(key)) {
             open = i;
         }
         i = end;
@@ -217,13 +222,14 @@ static tuna_result build_index(tuna_arena *arena, const tuna_graph *graph, const
     }
     tuna_sort_u32(index->order, scratch, index->count, compare_paths, index);
     tuna_arena_release(arena, mark);
-    /* Stable sorting retains the earliest input slot for each (task,path). */
+    /* Stable sorting retains the earliest spelling for each (task,key). */
     for (i = 0; i < index->count; i++) {
         uint32_t pos = index->order[i];
         if (used != 0) {
             const scope_slot *prior = &index->slots[index->order[used - 1]];
             const scope_slot *slot = &index->slots[pos];
-            if (prior->task == slot->task && tuna_slice_equal(prior->path, slot->path)) {
+            if (prior->task == slot->task &&
+                tuna_slice_equal(tuna_scope_key(prior->path), tuna_scope_key(slot->path))) {
                 continue;
             }
         }

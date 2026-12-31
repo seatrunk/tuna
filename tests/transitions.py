@@ -20,6 +20,12 @@ def row(name="A", status="pending", **fields):
     return {key: value for key, value in task.items() if value is not Ellipsis}
 
 
+def raw_plan(root_fields=b"", task_fields=b""):
+    # Keep duplicate keys, escape spellings, and invalid bytes intact.
+    task = json.dumps(row()).encode()
+    return b'{' + root_fields + b'"tasks":[{' + task_fields + task[1:] + b']}\r\n'
+
+
 class Transitions(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
@@ -27,19 +33,24 @@ class Transitions(unittest.TestCase):
         self.root = Path(workspace.name)
         self.path = self.root / "tasks.json"
 
+    def run_raw(self, snapshot, command, expected):
+        self.path.write_bytes(snapshot)
+        result = subprocess.run([TUNA, *command, "--tasks", self.path.name], cwd=self.root,
+                                capture_output=True, timeout=30)
+        self.assertEqual(expected, result.returncode, (command, result.stderr, result.stdout[:200]))
+        if command[0] in ("start", "record"):
+            self.assertEqual({"tasks.json", "tasks.lock"}, {item.name for item in self.root.iterdir()})
+        stored = self.path.read_bytes()
+        if expected:
+            self.assertEqual(snapshot, stored)
+        return result, stored
+
     def invoke(self, tasks, command, *, error=None, domain=None, limit=3):
         document = {"extra": [None, 2 ** 80], "tasks": tasks, "max_attempts": limit, "spec_id": "S"}
         # A rewrite of the same logical document would change these exact bytes.
         snapshot = (json.dumps(document, indent="\t").replace("\n", "\r\n") + "\r\n").encode()
-        self.path.write_bytes(snapshot)
-        result = subprocess.run([TUNA, *command, "--tasks", self.path.name], cwd=self.root,
-                                capture_output=True, timeout=30)
         expected = 2 if error else 1 if domain else 0
-        self.assertEqual(expected, result.returncode, (command, result.stderr, result.stdout[:200]))
-        self.assertEqual({"tasks.json", "tasks.lock"}, {item.name for item in self.root.iterdir()})
-        stored = self.path.read_bytes()
-        if expected:
-            self.assertEqual(snapshot, stored)
+        result, stored = self.run_raw(snapshot, command, expected)
         if error:
             self.assertEqual(b"", result.stdout)
             self.assertEqual([error], result.stderr.decode("utf-8").splitlines())
@@ -60,6 +71,46 @@ class Transitions(unittest.TestCase):
         self.assertEqual(tasks[1:], updated["tasks"][1:])
         self.assertEqual({k: v for k, v in data.items() if k != "escalate"}, updated["tasks"][0])
         return data
+
+    def test_invalid_member_names_never_reach_a_transition(self):
+        for bad, reason in ((b'\xff', "invalid UTF-8"), (rb'\ud800', "unpaired surrogate"),
+                            (rb'\uDFFF', "unpaired surrogate")):
+            broken = b'"prefix' + bad + b'":1,'
+            literal = b'"prefix\xef\xbf\xbd":2,'
+            escaped = rb'"prefix\ufffd":3,'
+            for fields in (broken, broken + literal, escaped + broken):
+                for location in ("plan root", "task"):
+                    source = raw_plan(fields) if location == "plan root" else raw_plan(b"", fields)
+                    for command in (("status",), START, ("record", "A", "--success")):
+                        with self.subTest(fields=fields, location=location, command=command):
+                            result, _ = self.run_raw(source, command, 2)
+                            self.assertEqual(b"", result.stdout)
+                            self.assertEqual([f"{reason} in {location} key"], result.stderr.decode().splitlines())
+
+    def test_valid_member_names_and_duplicate_precedence(self):
+        fields = (b'"a\xef\xbf\xbd":1,' + rb'"a\uFFFD":2,"b\ufffd":3,"c\ud83d\udc1f":4,'
+                  rb'"d\\ud800":5,"a\/b":6,"a/b":7,"quote\"slash\\":8,')
+        expected = {"a\ufffd": 2, "b\ufffd": 3, "c\U0001f41f": 4,
+                    r"d\ud800": 5, "a/b": 7, 'quote"slash\\': 8}
+        source = raw_plan(fields, fields + b'"status":"blocked",')
+        result, stored = self.run_raw(source, START, 0)
+        self.assertEqual(b"", result.stderr)
+        output = json.loads(result.stdout)["data"]
+        saved = json.loads(stored)
+        self.assertEqual("running", output["status"])
+        for obj in (saved, saved["tasks"][0], output):
+            self.assertEqual(expected, {key: obj[key] for key in expected})
+        self.assertEqual(2, stored.count(b'"a\xef\xbf\xbd":'))
+        self.assertEqual(2, stored.count(b'"a/b":'))
+
+    def test_nested_keys_and_values_stay_opaque(self):
+        fields = b'"x":{"\xff":"\x80","\\ud800":"\\udc00"},'
+        source = raw_plan(fields, fields)
+        result, stored = self.run_raw(source, START, 0)
+        self.assertEqual(b"", result.stderr)
+        self.assertEqual(2, stored.count(b'"\xff": "\x80"'))
+        self.assertEqual(2, stored.count(rb'"\ud800": "\udc00"'))
+        self.assertIn(b'"x":{"\xef\xbf\xbd":"\xef\xbf\xbd","\\ud800":"\\udc00"}', result.stdout)
 
     def test_invalid_dependencies(self):
         for value in ("B", 1, False, {}, [None], ["B", 2], ["missing", []]):

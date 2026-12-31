@@ -54,7 +54,12 @@ bool tuna_is_dir(tuna_slice path) {
 }
 
 bool tuna_overlaps(tuna_slice a, tuna_slice b) {
-    return tuna_slice_equal(a, b) ||
+    if (a.len == 0 || b.len == 0) {
+        return false;
+    }
+    a = tuna_scope_key(a);
+    b = tuna_scope_key(b);
+    return a.len == 0 || b.len == 0 || tuna_slice_equal(a, b) ||
            (tuna_is_dir(a) && tuna_slice_has_prefix(b, a)) ||
            (tuna_is_dir(b) && tuna_slice_has_prefix(a, b));
 }

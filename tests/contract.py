@@ -5,8 +5,8 @@ Usage: python3 contract.py TUNA [--reference BINARY] [-v] [-k PATTERN]
 
 With --reference, compare commands on isolated copies of the same directory.
 Exit code, stdout and the resulting files must match after normalizing new
-timestamps, directory names and version metadata. The tests for malformed
-UTF-8 and overflowing attempt counters assert the v1.3.0 differences locally.
+timestamps, directory names and version metadata. Tests for root scopes,
+malformed UTF-8 and overflowing counters assert the v1.3.0 differences locally.
 The text on stderr is not compared because it depends on the system.
 """
 
@@ -130,6 +130,16 @@ class Case(unittest.TestCase):
         self.write(self.tasks, plan(*tasks, **fields))
 
     # -- commands ---------------------------------------------------------
+
+    def legacy_on(self, *args):
+        """Capture a successful v1.3.0 command for a known behavior change."""
+        twin = os.path.join(self.base, "legacy")
+        shutil.rmtree(twin, True)
+        shutil.copytree(self.dir, twin, symlinks=True)
+        argv = [arg.replace(self.dir, twin) for arg in args]
+        legacy = execute(REFERENCE, [*argv, "--tasks", os.path.join(twin, "tasks.json")], twin, {})
+        self.assertEqual((0, b""), (legacy.code, legacy.err), args)
+        return twin, legacy
 
     def run_tuna(self, args, cwd=None, env=None, reference=True):
         args, cwd, env = list(args), cwd or self.dir, dict(env or {})
@@ -835,17 +845,19 @@ class Validation(Case):
             self.assertEqual("invalid files_scope path: " + json.dumps(bad), message)
         for bad in (5, None, ["a"], {}):
             self.check(plan(task("A", files_scope=[bad, "ok"])), ("INVALID_PATH", "A"))
-        for good in (".", "./", "./a", "a//b", "a/./b/", "...", "..a", "a..b", "a]b", "{a}", " ", "\u00e9/\u65e5"):
+        for good in (".", "./", "././", ".//.", "./a", "a//b", "a/./b/", "...", "..a", "a..b",
+                     "a]b", "{a}", " ", "\u00e9/\u65e5"):
             self.check(plan(task("A", files_scope=[good])))
 
     def test_collisions(self):
         def pair(a, b, **fields):
             return plan(task("A", files_scope=a), task("B", files_scope=b, **fields))
         for a, b in ((["x"], ["x"]), (["s/"], ["s/a/b"]), (["s/a/"], ["s/"]), (["./x"], ["x"]),
-                     (["a//b/"], ["a/./b/c"]), (["\u00e9/"], ["\u00e9/x"])):
+                     (["a//b/"], ["a/./b/c"]), (["\u00e9/"], ["\u00e9/x"]),
+                     ([".//."], ["."]), (["././"], ["./"])):
             self.check(pair(a, b), ("SCOPE_COLLISION", "A"))
         for a, b in ((["x"], ["X"]), (["s"], ["s/"]), (["s/a"], ["s/ab"]), (["s/a/"], ["s/ab"]),
-                     (["."], ["x"]), (["s"], ["s/a"])):
+                     ([".hidden"], ["x"]), ([".../"], ["!first"]), (["s"], ["s/a"])):
             self.check(pair(a, b))
         message, = self.check(pair(["q", "s/", "x"], ["x", "s/b", "s/a"]), ("SCOPE_COLLISION", "A"))
         self.assertEqual("scope collision: A (s/) and B (s/b)", message)
@@ -862,6 +874,45 @@ class Validation(Case):
             ("SCOPE_COLLISION", "C"), ("SCOPE_COLLISION", "C"), ("SCOPE_COLLISION", "A"))
         self.assertEqual(["scope collision: C (d/) and A (d/x)", "scope collision: C (d/) and B (d/x)",
                           "scope collision: A (d/x) and B (d/x)"], messages)
+
+    def test_root_scope_collisions(self):
+        # v1.3.0 treated the root as a literal path. Check its complete
+        # successful responses separately from the new rejection.
+        for a, b, left, right in ((".", "x", ".", "x"), ("./src//", "././", "src/", "./")):
+            with self.subTest(a=a, b=b):
+                rows = [task("A", files_scope=[a]), task("B", files_scope=[b])]
+                self.setup_plan(*rows)
+                self.write(self.spec, spec())
+                counts = dict(total=2, pending=2, running=0, in_review=0, done=0, blocked=0)
+                status = dict(spec_id="SPEC-001", max_attempts=3, complete=False, counts=counts,
+                              blocked_tasks=[], stalled_tasks=[], tasks=rows)
+                validation = dict(spec_id="SPEC-001", max_attempts=3, task_count=2)
+                message = "scope collision: A (%s) and B (%s)" % (left, right)
+                for args, data in ((("next",), dict(ready=rows, blocked_tasks=[])),
+                                   (("status",), status), (("validate", "--spec", self.spec), validation)):
+                    if REFERENCE is not None:
+                        twin, legacy = self.legacy_on(*args)
+                        envelope = dict(ok=True, command=args[0], data=data, errors=[])
+                        self.assertEqual(json.dumps(envelope, separators=(",", ":")).encode() + b"\n",
+                                         legacy.out)
+                        self.assertEqual(tree(self.dir), tree(twin))
+                    errors = self.unchanged(1, *args, reference=False)[1]
+                    self.assertEqual([dict(code="SCOPE_COLLISION", task_id="A", message=message)], errors)
+
+                rows[1]["status"] = "running"
+                self.setup_plan(*rows)
+                if REFERENCE is not None:
+                    twin, legacy = self.legacy_on("start", "A")
+                    stamp = json.loads(legacy.out)["data"]["started_at"]
+                    self.recent(stamp)
+                    started = dict(rows[0], status="running", started_at=stamp)
+                    envelope = dict(ok=True, command="start", data=started, errors=[])
+                    self.assertEqual(json.dumps(envelope, separators=(",", ":")).encode() + b"\n", legacy.out)
+                    self.assertEqual({"tasks.json": canonical(plan(started, rows[1])), "tasks.lock": b"<lock>"},
+                                     tree(twin))
+                errors = self.unchanged(1, "start", "A", reference=False)[1]
+                message = 'scope "%s" collides with task "B" scope "%s"' % (left, right)
+                self.assertEqual([dict(code="SCOPE_COLLISION", task_id="A", message=message)], errors)
 
     def test_verification(self):
         for good in ("make", "./x", "A=1 _b2=x go test", "truex", "a.b-c_d x", "make TODo", "make . ",
@@ -954,15 +1005,6 @@ class Reports(Case):
 
 
 class Serialization(Case):
-    def legacy_on(self, *args):
-        """Capture a successful v1.3.0 command for a known behavior change."""
-        twin = os.path.join(self.base, "legacy")
-        shutil.rmtree(twin, True)
-        shutil.copytree(self.dir, twin, symlinks=True)
-        legacy = execute(REFERENCE, [*args, "--tasks", os.path.join(twin, "tasks.json")], twin, {})
-        self.assertEqual((0, b""), (legacy.code, legacy.err), args)
-        return twin, legacy
-
     def test_canonical_file(self):
         self.write(self.tasks, (
             '{"z": [],\r\n "max_attempts": 9, "\u00e9": {}, "Z": {"b": [1, {"a": []}], "a": null},\r\n'

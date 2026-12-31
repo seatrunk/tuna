@@ -29,6 +29,7 @@ typedef struct storage {
     tuna_extra *unsorted;
     uint32_t *order;
     uint32_t *scratch;
+    const char *key_error;
 } storage;
 
 static tuna_status parse_status(tuna_slice text) {
@@ -140,13 +141,25 @@ static bool read_object(tuna_slice input, size_t *cursor, yyjson_val *object, tu
     }
     position++;
     while ((key = yyjson_obj_iter_next(&iter)) != NULL) {
-        tuna_member *member = known(fields, root, tuna_json_string(key));
+        tuna_slice name = tuna_json_string(key);
+        tuna_member *member = known(fields, root, name);
+        size_t start;
         tuna_span span;
         position = tuna_skip_separators(input, position);
         if (position >= input.len || input.ptr[position] != '"') {
             return false;
         }
-        position = tuna_string_end(input, position);
+        start = position;
+        position = tuna_string_end(input, start);
+        /* Repaired names can collapse into a single key during the stable
+         * sort. Every repair inserts U+FFFD (EF BF BD), so only unknown names
+         * containing its first byte need a second look at the source token. */
+        if (member == NULL && memchr(name.ptr, 0xef, name.len) != NULL) {
+            pool->key_error = tuna_key_error(tuna_slice_make(input.ptr + start, position - start), root);
+            if (pool->key_error != NULL) {
+                return false;
+            }
+        }
         if (!tuna_take_value(input, &position, &span)) {
             return false;
         }
@@ -244,7 +257,7 @@ static bool read_tasks(tuna_plan *plan, storage *pool) {
     return true;
 }
 
-static tuna_result index_plan(tuna_plan *plan) {
+static tuna_result index_plan(tuna_plan *plan, const char **error) {
     tuna_plan_data *data = plan->data;
     yyjson_val *root = yyjson_doc_get_root(data->document);
     yyjson_val *tasks;
@@ -284,6 +297,9 @@ static tuna_result index_plan(tuna_plan *plan) {
     ok = read_object(data->source, &position, root, data->fields, true, &data->extras, &pool) &&
          read_tasks(plan, &pool);
     tuna_arena_release(plan->arena, mark);
+    if (!ok) {
+        *error = pool.key_error;
+    }
     return ok ? TUNA_OK : TUNA_ERROR_INPUT;
 }
 
@@ -315,9 +331,11 @@ tuna_result tuna_plan_parse(tuna_arena *arena, tuna_slice data, tuna_plan *plan,
     }
     candidate.data->source = data;
     candidate.data->document = document;
-    result = index_plan(&candidate);
+    result = index_plan(&candidate, error);
     if (result != TUNA_OK) {
-        *error = result == TUNA_ERROR_MEMORY ? "out of memory" : "invalid JSON structure";
+        if (*error == NULL) {
+            *error = result == TUNA_ERROR_MEMORY ? "out of memory" : "invalid JSON structure";
+        }
         tuna_arena_release(arena, mark);
         return result;
     }

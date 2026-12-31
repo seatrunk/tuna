@@ -14,4 +14,13 @@ typedef enum tuna_path_kind {
 tuna_path_kind tuna_classify_path(tuna_slice path);
 tuna_slice tuna_clean_path(tuna_slice path, char *buffer);
 
+/* Valid normalized paths are nonempty. Both root spellings use the empty
+ * prefix for comparisons, retaining the original slice for diagnostics. */
+static inline tuna_slice tuna_scope_key(tuna_slice path) {
+    if ((path.len == 1 || (path.len == 2 && path.ptr[1] == '/')) && path.ptr[0] == '.') {
+        path.len = 0;
+    }
+    return path;
+}
+
 #endif

@@ -66,6 +66,9 @@ extern const tuna_slice tuna_status_names[TUNA_INVALID_STATUS];
 /* Return the width of one valid UTF-8 scalar or zero on an invalid sequence. */
 size_t tuna_decode_rune(const unsigned char *p, size_t remaining, uint32_t *rune);
 
+/* Inspect the original quoted token before indexing a decoded member name. */
+const char *tuna_key_error(tuna_slice token, bool root);
+
 /* Token offsets for already validated data. Scanning strings skips complete
  * escape pairs, so whitespace, quotes and delimiters in a value stay intact. */
 size_t tuna_string_end(tuna_slice input, size_t position);
