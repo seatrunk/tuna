@@ -1,0 +1,18 @@
+* text=auto
+
+# Keep upstream checksums and distributed license texts byte-stable.
+third_party/yyjson/* text eol=lf
+packaging/licenses/* text eol=lf
+LICENSE* text eol=lf
+THIRD_PARTY_NOTICES.md text eol=lf
+SHA256SUMS text eol=lf
+
+# The command examples and test fixtures use explicit line endings.
+*.md text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+.github/workflows/*.yml text eol=lf
+.github/scripts/* text eol=lf

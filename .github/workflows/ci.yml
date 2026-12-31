@@ -69,14 +69,17 @@ jobs:
         run: |
           tests=$(ctest --test-dir build -N)
           printf '%s\n' "$tests"
-          for name in contract stress faults; do
+          for name in contract stress faults releasecheck; do
             grep -Eq "Test +#[0-9]+: $name\$" <<< "$tests"
           done
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
       - name: Check changelog
-        if: matrix.name == 'ci' && hashFiles('tools/releasecheck.c') != ''
+        if: matrix.name == 'ci'
         run: build/releasecheck --check-changelog CHANGELOG.md
+      - name: Check documentation, licensing and workflows
+        if: matrix.name == 'ci'
+        run: python3 tests/test_repository.py --binary build/tuna
 
   windows-native:
     name: ${{ matrix.name }}
@@ -159,7 +162,7 @@ jobs:
         run: |
           $tests = ctest --test-dir build -N
           $tests
-          foreach ($name in 'contract', 'stress', 'faults') {
+          foreach ($name in 'contract', 'stress', 'faults', 'releasecheck') {
             if (-not ($tests -match "Test +#\d+: $name$")) { throw "Test $name is not registered" }
           }
       - name: Test

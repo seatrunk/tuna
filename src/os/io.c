@@ -148,6 +148,7 @@ static tuna_result acquire(tuna_file *file) {
             return result;
         }
         if (acquired) {
+            TUNA_END(LOCK_WAIT);
             /* Metadata is advisory. Its failure must not invalidate the lock. */
             lock_metadata(file);
             if (TUNA_FAULT(TUNA_FAULT_LOCK_HELD)) {
@@ -207,7 +208,12 @@ tuna_result tuna_os_load(tuna_arena *arena, const char *path, bool writing,
     if (result == TUNA_OK && writing) {
         result = tuna_native_close(source, &source->input, path);
         if (result == TUNA_OK) {
+            TUNA_END(READ);
+            TUNA_BEGIN(LOCK_WAIT);
             result = acquire(source);
+            /* On success the timer already stopped before debug metadata. */
+            TUNA_END(LOCK_WAIT);
+            TUNA_BEGIN(READ);
         }
         if (result == TUNA_OK) {
             result = open_input(source);
@@ -335,9 +341,11 @@ tuna_result tuna_os_store(tuna_file *file, const tuna_plan *plan, tuna_writer *w
     if (result != TUNA_OK) {
         return result;
     }
+    TUNA_BEGIN(PLAN_STREAM);
     tuna_writer_init(writer, write_temp, file);
     tuna_write_plan(writer, plan, true);
     result = tuna_writer_flush(writer);
+    TUNA_END(PLAN_STREAM);
     /* Keep the temporary private until the complete snapshot has been written. */
     if (result == TUNA_OK) {
         result = TUNA_FAULT(TUNA_FAULT_TEMP_MODE)

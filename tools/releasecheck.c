@@ -185,7 +185,11 @@ static int read_input(const char *path, char **storage, tuna_slice *document) {
             break;
         }
         size += count;
-        if (count == 0 || feof(input)) {
+        if (feof(input)) {
+            break;
+        }
+        if (count == 0) {
+            status = file_error("read", path, 0);
             break;
         }
     }
@@ -195,7 +199,7 @@ static int read_input(const char *path, char **storage, tuna_slice *document) {
     if (status != 0) {
         return status;
     }
-    /* Normalize CRLF in place; a lone carriage return remains content. */
+    /* Normalize CRLF in place. A lone carriage return remains content. */
     char *bytes = *storage;
     size_t used = 0;
     for (size_t i = 0; i < size; ++i) {
@@ -275,7 +279,7 @@ static bool masked(scanner *scan, tuna_slice line) {
         return scan->width != 0;
     }
     char marker = line.ptr[start];
-    if (marker != '\x60' && marker != '~') {
+    if (marker != '`' && marker != '~') {
         return scan->width != 0;
     }
     size_t end = start + 1;
@@ -284,7 +288,7 @@ static bool masked(scanner *scan, tuna_slice line) {
     }
     size_t width = end - start;
     if (scan->width == 0) {
-        if (width < 3 || (marker == '\x60' && memchr(line.ptr + end, marker, line.len - end) != NULL)) {
+        if (width < 3 || (marker == '`' && memchr(line.ptr + end, marker, line.len - end) != NULL)) {
             return false;
         }
         scan->marker = marker;

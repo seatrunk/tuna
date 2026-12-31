@@ -2,6 +2,8 @@
 
 #include "graph_private.h"
 
+#define TUNA_BLOCKER_BITS 64u
+
 static void separator(tuna_writer *out, bool *first) {
     if (!*first) {
         tuna_write_text(out, ",");
@@ -57,12 +59,16 @@ static void write_stall(tuna_writer *out, bool *first, const tuna_task *tasks, u
  * dependency-first pass. Bit order and outer iteration both follow the file. */
 static void write_masked_stalls(tuna_writer *out, const tuna_graph *g) {
     const tuna_task *tasks = g->plan->tasks;
-    uint32_t blocked[64];
+    uint32_t blocked[TUNA_BLOCKER_BITS] = {0};
     uint32_t count = 0;
     uint32_t i;
     bool first = true;
     for (i = 0; i < g->plan->count; i++) {
         if (tasks[i].status == TUNA_BLOCKED) {
+            if (count >= TUNA_BLOCKER_BITS) {
+                out->result = TUNA_ERROR_INPUT;
+                return;
+            }
             g->bits[i] = UINT64_C(1) << count;
             blocked[count++] = i;
         }
@@ -79,7 +85,7 @@ static void write_masked_stalls(tuna_writer *out, const tuna_graph *g) {
         if (tasks[i].status == TUNA_PENDING) {
             uint64_t mask = g->bits[i];
             uint32_t bit = 0;
-            while (mask != 0 && out->result == TUNA_OK) {
+            while (mask != 0 && bit < count && out->result == TUNA_OK) {
                 if ((mask & UINT64_C(1)) != 0) {
                     write_stall(out, &first, tasks, i, blocked[bit]);
                 }
@@ -166,7 +172,7 @@ static void write_stalls(tuna_writer *out, const tuna_graph *g, uint32_t blocked
         return;
     }
     memset(g->bits, 0, (size_t)g->plan->count * sizeof(*g->bits));
-    if (blocked <= 64) {
+    if (blocked <= TUNA_BLOCKER_BITS) {
         write_masked_stalls(out, g);
         return;
     }

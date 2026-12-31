@@ -526,7 +526,7 @@ Use `-DCMAKE_C_COMPILER=gcc` for GCC. On Windows, run the same commands from a V
 | `TUNA_OPT` | `O2` | `O2`, `O3`, `Os`, or `Oz` (`cl` accepts `O2` and `Os`) |
 | `TUNA_LTO` | `off` | `off`, `thin`, or `full` (`thin` requires Clang) |
 | `TUNA_STATIC` | `OFF` | Static PIE on Linux; requires a musl toolchain |
-| `TUNA_SANITIZERS` | `OFF` | Address and undefined behavior sanitizers (address only with `cl`; not available with `clang-cl`) |
+| `TUNA_SANITIZERS` | `OFF` | Address and undefined behavior sanitizers, plus implicit integer conversion checks with Clang (address only with `cl`; not available with `clang-cl`) |
 | `BUILD_TESTING` | `ON` | Build and register the tests |
 
 | Target | C runtime |
@@ -535,7 +535,9 @@ Use `-DCMAKE_C_COMPILER=gcc` for GCC. On Windows, run the same commands from a V
 | Windows x64 and arm64 | Microsoft C runtime, statically linked |
 | macOS x64 and arm64 | System libraries; pass `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"` for a Universal binary |
 
-CTest runs three suites: `contract` checks the command-line behavior, `stress` checks concurrent processes, and `faults` checks failures during allocation, locking, and persistence. To compare the contract with an earlier Tuna binary, which is optional, run:
+CTest runs four suites. `contract` checks command-line behavior, `stress` runs concurrent processes, `faults` injects allocation, locking and persistence failures, and `releasecheck` checks the release tooling. Linux CI also runs `python3 tests/test_repository.py --binary build/tuna` outside CTest. See [the test guide](tests/README.md) for details.
+
+You can compare the contract with an earlier Tuna binary separately.
 
 ```bash
 python3 tests/contract.py build/tuna --reference /path/to/earlier/tuna

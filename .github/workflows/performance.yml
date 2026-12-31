@@ -12,17 +12,49 @@ concurrency:
   group: performance-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Published binary used only as an external control.
+  REFERENCE_URL: https://github.com/seatrunk/tuna/releases/download/v1.3.0/tuna-v1.3.0-linux-amd64
+  REFERENCE_SHA256: 0347a883f1d1e56c62551ae261a1b0df10c3c1bb4eae98df4a8c6fdb976534b1
+
 jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build baseline and verify the external control
+        run: |
+          cmake -S . -B build-O2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang \
+            -DTUNA_VERSION=dev -DTUNA_COMMIT="$GITHUB_SHA"
+          cmake --build build-O2 --target tuna
+          reference="$RUNNER_TEMP/tuna-reference"
+          curl -fsSL --retry 3 -o "$reference" "$REFERENCE_URL"
+          echo "$REFERENCE_SHA256  $reference" | sha256sum --check --strict
+          chmod 0755 "$reference"
+      # A reference that always fails must make the suite fail. This proves that
+      # the comparison really runs.
+      - name: Contract suite detects a wrong reference
+        run: |
+          if python3 tests/contract.py build-O2/tuna --reference /bin/false -k test_version > negative.log 2>&1; then
+            echo '::error::the contract suite ignored the reference binary'
+            exit 1
+          fi
+          grep 'reference mismatch' negative.log
+      - name: Contract suite against the reference
+        run: python3 tests/contract.py build-O2/tuna --reference "$RUNNER_TEMP/tuna-reference"
+
   benchmark:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
-    env:
-      # Published binary used only as an external control.
-      REFERENCE_URL: https://github.com/seatrunk/tuna/releases/download/v1.3.0/tuna-v1.3.0-linux-amd64
-      REFERENCE_SHA256: 0347a883f1d1e56c62551ae261a1b0df10c3c1bb4eae98df4a8c6fdb976534b1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,6 +91,7 @@ jobs:
           build Oz Oz off
           build O2-thin O2 thin
           build O2-full O2 full
+          build O3-full O3 full
       - name: Download the reference binary
         id: reference
         run: |
@@ -66,17 +99,6 @@ jobs:
           curl -fsSL --retry 3 -o "$reference" "$REFERENCE_URL"
           echo "$REFERENCE_SHA256  $reference" | sha256sum --check --strict
           chmod 0755 "$reference"
-      # A reference that always fails must make the suite fail. This proves that
-      # the comparison really runs.
-      - name: Contract suite detects a wrong reference
-        run: |
-          if python3 tests/contract.py build-O2/tuna --reference /bin/false -k test_version > negative.log 2>&1; then
-            echo '::error::the contract suite ignored the reference binary'
-            exit 1
-          fi
-          grep 'reference mismatch' negative.log
-      - name: Contract suite against the reference
-        run: python3 tests/contract.py build-O2/tuna --reference "$RUNNER_TEMP/tuna-reference"
       - name: Benchmark
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.reference.outcome == 'success' }}
         run: >-
@@ -87,6 +109,7 @@ jobs:
           --build Oz=build-Oz
           --build O2-thin=build-O2-thin
           --build O2-full=build-O2-full
+          --build O3-full=build-O3-full
           --reference "$RUNNER_TEMP/tuna-reference"
           --reference-sha256 "$REFERENCE_SHA256"
           --json benchmark.json
@@ -97,4 +120,46 @@ jobs:
         with:
           name: benchmark-${{ github.sha }}
           path: benchmark.json
+          if-no-files-found: error
+
+  growth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the baseline
+        run: |
+          cmake -S . -B baseline -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DTUNA_OPT=O2 -DTUNA_LTO=off \
+            -DTUNA_VERSION=dev -DTUNA_COMMIT="$GITHUB_SHA"
+          cmake --build baseline --target tuna
+          cmake -S . -B full -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DTUNA_OPT=O2 -DTUNA_LTO=full \
+            -DTUNA_VERSION=dev -DTUNA_COMMIT="$GITHUB_SHA"
+          cmake --build full --target tuna
+      - name: Verify the historical executable
+        run: |
+          reference="$RUNNER_TEMP/tuna-reference"
+          curl -fsSL --retry 3 -o "$reference" "$REFERENCE_URL"
+          echo "$REFERENCE_SHA256  $reference" | sha256sum --check --strict
+          chmod 0755 "$reference"
+      - name: Compare the executables on increasingly large dependency graphs
+        run: >-
+          python3 bench/bench.py --growth --min-rounds 5 --max-rounds 25
+          --build O2=baseline --build O2-full=full
+          --reference "$RUNNER_TEMP/tuna-reference"
+          --reference-sha256 "$REFERENCE_SHA256"
+          --json growth.json
+          --summary "$GITHUB_STEP_SUMMARY"
+      - name: Upload measurements
+        if: ${{ !cancelled() && hashFiles('growth.json') != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: growth-${{ github.sha }}
+          path: growth.json
           if-no-files-found: error

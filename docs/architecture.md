@@ -78,11 +78,15 @@ follow links to regular files.
 
 ## Tests
 
-`ctest` runs three Python suites:
+`ctest` runs four Python suites.
 
 - `contract` runs `tuna` and checks output, exit codes, and saved state;
 - `stress` runs concurrent processes against shared plans;
 - `faults` makes allocation, locking, writing, and renaming fail at chosen points.
+- `releasecheck` validates changelog parsing and release metadata.
+
+Linux CI also checks the repository against the executable with
+`tests/test_repository.py`. See [the test guide](../tests/README.md).
 
 `stress` and `faults` use `tuna_test`, which is the same program with test hooks.
 The hooks are not compiled into `tuna`. The contract suite can also compare results

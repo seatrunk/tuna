@@ -1013,22 +1013,23 @@ class Serialization(Case):
     def test_metadata_is_verbatim(self):
         values = ["123456789012345678901234567890.123456789000", "1e400", "-0.0", "1E+2",
                   "18446744073709551616", '"\\u0041\\/\\ud83d\\udc1f<&>\u2028"', '"\\ud800"',
+                  '"a\u2029b\u2028\u2029\\u2028\\\\u2029"',
+                  '{"\u2028":["\u2029",{"b":"\\u2029\u2028\\/","n":123456789012345678901.2300}]}',
                   '{"b":1,"a":2,"b":3}', "[" * 200 + "]" * 200, "null", "true"]
         for value in values:
             with self.subTest(value=value[:40]):
                 text = json.dumps(plan(task("A", x=0), x=0)).replace('"x": 0', '"x": ' + value)
                 self.write(self.tasks, text)
-                needle = ('"x":' + value).encode("utf-8")
-                self.on(0, "status")
-                self.assertIn(needle, self.raw)
-                self.on(0, "next")
-                self.assertIn(needle, self.raw)
-                self.on(0, "start", "A")
-                self.assertIn(needle, self.raw)
-                self.on(0, "record", "A", "--fail")
-                self.assertIn(needle, self.raw)
-                stored = re.sub(rb"\s+", b"", self.read())
-                self.assertEqual(2, stored.count(needle))
+                field = ('"x":' + value).encode("utf-8")
+                # Only the stdout envelope escapes these two literal characters.
+                emitted = field.replace(b"\xe2\x80\xa8", rb"\u2028").replace(b"\xe2\x80\xa9", rb"\u2029")
+                for command in (("status",), ("next",), ("start", "A"), ("record", "A", "--fail")):
+                    self.on(0, *command)
+                    end = b',"escalate":false}' if command[0] == "record" else b"}"
+                    self.assertEqual(1, self.raw.count(emitted + end), command)
+                    if command[0] in ("start", "record"):
+                        stored = re.sub(rb"\s+", b"", self.read())
+                        self.assertEqual(2, stored.count(field + b"}"), command)
 
     def test_invalid_utf8_metadata_is_kept(self):
         self.write(self.tasks, json.dumps(plan(task("A", x="@"))).encode().replace(b"@", b"\xff"))

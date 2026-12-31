@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "options.h"
+#include "tuna/fault.h"
 #include "tuna/json.h"
 #include "tuna/os.h"
 #include "tuna/spec.h"
@@ -46,9 +47,10 @@ static tuna_result mutate(invocation *run, tuna_file *file) {
         }
         request->now = tuna_slice_text(run->stamp);
     }
-    tuna_result result = tuna_state_apply(&run->plan, request, &run->change, &run->errors, &run->message);
+    tuna_result result = TUNA_MEASURE(STATE, tuna_state_apply(&run->plan, request, &run->change,
+                                                             &run->errors, &run->message));
     if (result == TUNA_OK && run->errors.count == 0 && run->change.changed) {
-        result = tuna_os_store(file, &run->plan, &run->writer);
+        result = TUNA_MEASURE(PERSISTENCE, tuna_os_store(file, &run->plan, &run->writer));
     }
     return result;
 }
@@ -61,19 +63,22 @@ static tuna_result execute(tuna_arena *arena, invocation *run) {
     bool writing = command == TUNA_CMD_START || command == TUNA_CMD_RECORD;
     tuna_slice input;
     tuna_file *file;
-    tuna_result result = tuna_os_load(arena, run->options.tasks, writing, &file, &input, &run->io);
+    tuna_result result = TUNA_MEASURE(READ, tuna_os_load(arena, run->options.tasks, writing,
+                                                        &file, &input, &run->io));
     if (result != TUNA_OK) {
         return run->io.timed_out ? timeout_error(arena, run) : result;
     }
-    result = tuna_plan_parse(arena, input, &run->plan, &run->message);
+    result = TUNA_MEASURE(PARSE, tuna_plan_parse(arena, input, &run->plan, &run->message));
     if (result == TUNA_OK && command == TUNA_CMD_VALIDATE) {
-        result = tuna_spec_check(arena, run->options.spec, &run->plan, &run->errors, &run->io);
+        result = TUNA_MEASURE(READ, tuna_spec_check(arena, run->options.spec, &run->plan,
+                                                    &run->errors, &run->io));
     }
     if (result == TUNA_OK) {
         /* Mutations have their own ordered domain checks. Running structural
          * validation first would change which operations are admissible. */
         result = writing ? mutate(run, file)
-                         : tuna_structural(arena, &run->plan, &run->graph, &run->errors);
+                         : TUNA_MEASURE(STRUCTURAL, tuna_structural(arena, &run->plan,
+                                                                    &run->graph, &run->errors));
     }
     tuna_result closed = tuna_os_finish(file);
     return result == TUNA_OK ? closed : result;
@@ -99,9 +104,9 @@ static tuna_result write_data(invocation *run) {
             tuna_write_text(out, "}");
             break;
         case TUNA_CMD_NEXT:
-            return tuna_query_next(out, run->graph);
+            return TUNA_MEASURE(QUERY, tuna_query_next(out, run->graph));
         case TUNA_CMD_STATUS:
-            return tuna_query_status(out, run->graph);
+            return TUNA_MEASURE(QUERY, tuna_query_status(out, run->graph));
         case TUNA_CMD_RECORD:
         case TUNA_CMD_START: {
             tuna_action action = run->options.request.action;
@@ -138,7 +143,7 @@ int tuna_cli(tuna_arena *arena, int argc, char **argv, const char *root) {
     }
     tuna_result result = execute(arena, &run);
     if (result == TUNA_OK) {
-        result = emit(&run);
+        result = TUNA_MEASURE(RESPONSE, emit(&run));
     }
     switch (result) {
         case TUNA_OK:

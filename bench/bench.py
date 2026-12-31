@@ -76,6 +76,19 @@ def small():
     return [task(0, status="done"), task(1, [0]), task(2, [0]), task(3, [1, 2]), task(4, [3])], 1
 
 
+def with_notes(count, size):
+    """Match small plan byte counts without embedding any non-synthetic input."""
+    tasks = [task(i) for i in range(count)]
+    for row in tasks:
+        row["notes"] = ""
+    value = {"spec_id": "SPEC-001", "tasks": tasks, "max_attempts": 3}
+    free = size - len((json.dumps(value, indent=2) + "\n").encode())
+    assert free >= 0
+    for i, row in enumerate(tasks):
+        row["notes"] = "n" * (free // count + int(i < free % count))
+    return tasks, 1
+
+
 def parallel(count=256):
     return [task(i) for i in range(count)], count // 2
 
@@ -134,6 +147,8 @@ READS = ["validate", "next", "status"]
 # Name, generator, read commands, write commands, whether the reference runs.
 PLANS = [
     ("small-5", small, READS, list(WRITES), True),
+    ("small-8013B", lambda: with_notes(5, 8013), ["validate", "status"], ["start"], True),
+    ("small-16955B", lambda: with_notes(9, 16955), ["validate", "status"], ["start"], True),
     ("parallel-256", parallel, READS, ["start", "success"], True),
     ("chain-256", chain, READS, ["start", "success"], True),
     ("scopes-256", scopes, READS, ["start", "success"], True),
@@ -141,6 +156,14 @@ PLANS = [
     ("conflicts-256", conflicts, ["validate"], [], True),
     ("scale-100k", scale, READS, ["start", "success"], False),
 ]
+
+
+def growth_plans():
+    """Keep the CLI reference in the comparison at increasing, bounded sizes."""
+    for size in (256, 1024, 4096):
+        for generate in (parallel, blocked):
+            yield ("growth-%s-%d" % (generate.__name__, size),
+                   lambda n=size, fn=generate: fn(n), ["validate", "status"], [], True)
 
 
 def covers(a, b):
@@ -450,7 +473,10 @@ class Bench:
                                    dict(ENV, TUNA_STATS="1"))
         expect(code == workload.code, "tuna_test failed: %r" % err[:500])
         shutil.rmtree(folder)
-        return json.loads(err)
+        stats = json.loads(err)
+        if workload.plan.startswith("small-"):
+            expect(stats["peak_reserved"] <= 256 * 1024, "small-plan arena exceeded 256 KiB")
+        return stats
 
 
 # ---------------------------------------------------------------------------
@@ -552,6 +578,8 @@ def render(report):
     lines += ["## Overall latency relative to %s" % base, "",
               "Geometric mean of the per-command ratios; every command weighs the same. Lower is faster.", ""]
     groups = [("small", "small-"), ("medium", "-256"), ("scale", "scale-")]
+    if report["growth"]:
+        groups = [(str(n), "-" + str(n)) for n in (256, 1024, 4096)]
     rows = []
     for name in names:
         row = [name]
@@ -619,7 +647,11 @@ def main():
     parser.add_argument("--max-rounds", type=int, default=200)
     parser.add_argument("--min-rounds", type=int, default=10)
     parser.add_argument("--only", help="only run plans whose name contains this text")
+    parser.add_argument("--growth", action="store_true",
+                        help="measure validate and status at 256, 1024 and 4096 tasks against the reference")
     options = parser.parse_args()
+    if options.growth and not options.reference:
+        parser.error("--growth requires --reference")
     if not sys.platform.startswith("linux"):
         parser.error("this benchmark only supports Linux")
     if not 2 <= options.min_rounds <= options.max_rounds:
@@ -655,7 +687,7 @@ def main():
     memory = tempfile.mkdtemp(prefix="tuna-bench-", dir="/dev/shm")
     report = {
         "started_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "seed": SEED, "baseline": baseline, "machine": machine(),
+        "growth": options.growth, "seed": SEED, "baseline": baseline, "machine": machine(),
         "storage": {"disk": filesystem(disk), "memory": filesystem(memory)},
         "binaries": details, "cells": [], "first_run": {}, "peak_rss": [], "rss_runs": 5,
         "rss_floor_kib": None, "arena": [], "failures": [],
@@ -679,10 +711,11 @@ def main():
         with open(floor_file) as f:
             report["rss_floor_kib"] = int(f.read().split()[-1])
 
-        if not options.only:
+        if not options.only and not options.growth:
             report["first_run"] = attempt("first runs", lambda: bench.first_runs(30)) or {}
 
-        for plan, generate, reads, writes, with_reference in PLANS:
+        plans = growth_plans() if options.growth else PLANS
+        for plan, generate, reads, writes, with_reference in plans:
             if options.only and options.only not in plan:
                 continue
             names = [n for n in binaries if with_reference or n != REFERENCE]
@@ -700,6 +733,9 @@ def main():
                                    lambda: bench.cell(workload, names, place, limits))
                     if cell:
                         report["cells"].append(cell)
+                if options.growth:
+                    # Only interleaved full CLI calls are timed in this series.
+                    continue
                 rss = attempt(label + " peak RSS", lambda: {
                     n: bench.peak_rss(workload, n, timer, report["rss_runs"]) for n in names})
                 if rss:

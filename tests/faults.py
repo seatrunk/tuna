@@ -38,6 +38,16 @@ class Instrumented(contract.Case):
         self.assertTrue(lines[-1].startswith(b'{"requested":'), result.err[:1000])
         stats = json.loads(lines[-1])
         self.assertEqual(set(POINTS), set(stats["faults"]))
+        timings = stats["timings_ns"]
+        for field in ("lock_wait", "read", "parse", "structural", "state", "query",
+                      "response", "plan_stream", "persistence", "processing", "serialization"):
+            self.assertIs(type(timings[field]), int, field)
+            self.assertGreaterEqual(timings[field], 0, field)
+        self.assertEqual(timings["processing"],
+                         sum(timings[k] for k in ("parse", "structural", "state", "query")))
+        self.assertEqual(timings["serialization"], timings["response"] + timings["plan_stream"])
+        self.assertLessEqual(timings["query"], timings["response"])
+        self.assertLessEqual(timings["plan_stream"], timings["persistence"])
         self.assertGreaterEqual(stats["used"], stats["requested"])
         self.assertGreaterEqual(stats["peak_reserved"], stats["reserved"])
         self.assertGreaterEqual(stats["faults"]["alloc"], stats["allocations"])
@@ -58,6 +68,44 @@ class Instrumented(contract.Case):
 
 
 class Faults(Instrumented):
+    def test_timing_boundaries(self):
+        self.write(self.tasks, plan(task("A", title="x" * 32768)))
+        result, stats = self.measured(("status",))
+        self.assertEqual((0, b""), (result.code, result.err))
+        times = stats["timings_ns"]
+        for name in ("lock_wait", "state", "plan_stream", "persistence"):
+            self.assertEqual(0, times[name], name)
+        for name in ("read", "processing", "serialization", "query"):
+            self.assertGreater(times[name], 0, name)
+
+        result, stats = self.measured(("start", "A"))
+        self.assertEqual((0, b""), (result.code, result.err))
+        times = stats["timings_ns"]
+        for name in ("query", "structural"):
+            self.assertEqual(0, times[name], name)
+        for name in ("lock_wait", "processing", "plan_stream", "persistence"):
+            self.assertGreater(times[name], 0, name)
+
+        for _ in range(2):
+            result, stats = self.measured(("record", "A", "--success"))
+            self.assertEqual((0, b""), (result.code, result.err))
+        # The second success is idempotent, so no file serialization is timed.
+        self.assertEqual(0, stats["timings_ns"]["persistence"])
+        self.assertEqual(0, stats["timings_ns"]["plan_stream"])
+
+    @unittest.skipUnless(os.name == "posix", "uses flock")
+    def test_lock_wait_includes_contention(self):
+        import fcntl
+        self.write(self.tasks, plan(task("A")))
+        with open(self.lock, "wb") as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result, stats = self.measured(("start", "A"))
+        self.assertEqual((1, b""), (result.code, result.err))
+        self.assertEqual("LOCK_TIMEOUT", json.loads(result.out)["errors"][0]["code"])
+        self.assertGreaterEqual(stats["timings_ns"]["lock_wait"], 1_900_000_000)
+        self.assertEqual(0, stats["timings_ns"]["processing"])
+        self.assertEqual(0, stats["timings_ns"]["persistence"])
+
     def test_every_allocation(self):
         # Size each sweep from the exact code path in this build. Resize
         # attempts and isolated arenas can change the number of fault hooks.

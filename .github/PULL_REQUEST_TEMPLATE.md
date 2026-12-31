@@ -14,7 +14,7 @@
 
 - [ ] Single scope in this pull request
 - [ ] No external dependencies added
-- [ ] No comments in `.go` files (except `//go:build` directives)
+- [ ] Portable C17, checked sizes, explicit ownership and bounded resource use
 - [ ] Tests added or updated as needed
 - [ ] `CHANGELOG.md` updated when applicable
 - [ ] `README.md` updated when applicable

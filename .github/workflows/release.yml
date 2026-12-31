@@ -2,76 +2,271 @@ name: Release
 
 on:
   push:
+    branches: [development]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  prepare:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    env:
-      CGO_ENABLED: "0"
-      TAG: ${{ github.ref_name }}
+      contents: read
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      epoch: ${{ steps.source.outputs.epoch }}
+      notes: ${{ steps.source.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Check revision, tag and changelog
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=dev
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            version=$GITHUB_REF_NAME
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DTUNA_VERSION="$version" -DTUNA_COMMIT="$GITHUB_SHA"
+          cmake --build build --target releasecheck
+          build/releasecheck --check-changelog CHANGELOG.md
+          if [[ "$version" != dev ]]; then
+            build/releasecheck --tag "$GITHUB_REF_NAME" --changelog CHANGELOG.md > release-notes.md
+            test -s release-notes.md
+            echo "notes=$(sha256sum release-notes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Preserve checked tag notes
+        if: steps.source.outputs.version != 'dev'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          go-version: "1.27"
-          cache: false
-      - name: Verify tag and extract release notes
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # Development pushes already run CI. A manual rehearsal and each real tag
+  # must run the same suite from the selected revision.
+  suite:
+    if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && github.event.deleted != true)
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  build:
+    needs: prepare
+    name: Build ${{ matrix.target }} twice
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-amd64, runner: ubuntu-24.04 }
+          - { target: linux-arm64, runner: ubuntu-26.04-arm }
+          - { target: windows-amd64, runner: windows-latest }
+          - { target: windows-arm64, runner: windows-11-arm }
+          - { target: darwin-universal, runner: macos-26 }
+    env:
+      TUNA_TARGET: ${{ matrix.target }}
+      TUNA_VERSION: ${{ needs.prepare.outputs.version }}
+      SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.epoch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: "false"
+        with:
+          persist-credentials: false
+      - name: Build static PIE with native musl and Clang
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          ALPINE_IMAGE: alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_TYPE" = "tag"
-          go run ./cmd/releasecheck --tag "$GITHUB_REF_NAME" --changelog CHANGELOG.md > release-notes.md
-      - name: Verify source
+          mkdir out
+          docker run --rm --workdir /src --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$GITHUB_WORKSPACE/out:/out" \
+            --env ALPINE_IMAGE --env SOURCE_DATE_EPOCH --env GITHUB_SHA --env TUNA_TARGET --env TUNA_VERSION \
+            "$ALPINE_IMAGE" sh -ec '
+              apk add --no-cache clang21=21.1.2-r2 lld21=21.1.2-r1 compiler-rt=21.1.2-r0 \
+                binutils=2.45.1-r0 musl=1.2.5-r25 musl-dev=1.2.5-r25 gcc=15.2.0-r2 \
+                cmake=4.1.3-r0 samurai=1.2-r7 python3=3.12.16-r0
+              python3 packaging/distribution.py build /out
+            '
+          # Run the identical file outside the musl container as well.
+          python3 tests/distribution.py out "${TUNA_TARGET/-//}"
+          python3 tests/contract.py "out/tuna-$TUNA_VERSION-$TUNA_TARGET"
+      - name: Build with native Windows SDK, clang-cl and lld-link
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./.github/scripts/package-windows.ps1
+          python tests/contract.py "out/tuna-$env:TUNA_VERSION-$env:TUNA_TARGET.exe"
+      - name: Build both Apple Clang slices and combine with lipo
+        if: runner.os == 'macOS'
+        shell: bash
+        run: python3 packaging/distribution.py build out
+      - name: Upload the checked bytes and build record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ matrix.target }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  macos-smoke:
+    needs: [prepare, build]
+    name: Verify the same universal binary on ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26-intel, platform: darwin/amd64 }
+          - { runner: macos-26, platform: darwin/arm64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-darwin-universal
+          path: out
+          digest-mismatch: error
+      - name: Check both slices and execute all commands natively
+        env:
+          TUNA_VERSION: ${{ needs.prepare.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python3 tests/distribution.py out "$PLATFORM"
+          python3 tests/contract.py "out/tuna-$TUNA_VERSION-darwin-universal"
+
+  assemble:
+    needs: [prepare, build, macos-smoke]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      checksums: ${{ steps.verify.outputs.checksums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: candidate-*
+          path: incoming
+          digest-mismatch: error
+      - name: Verify all five files, assemble the SPDX SBOM, provenance and SHA256SUMS
+        id: verify
+        shell: bash
+        env:
+          TUNA_VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_DATE_EPOCH: ${{ needs.prepare.outputs.epoch }}
         run: |
           set -euo pipefail
-          gofmt -l .
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          GOOS=windows GOARCH=amd64 go vet ./...
-          test "$(go list -m all)" = github.com/seatrunk/tuna
-          go test -count=1 ./...
-      - name: Build release binaries
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X github.com/seatrunk/tuna/internal/version.Version=${TAG} -X github.com/seatrunk/tuna/internal/version.Commit=${GITHUB_SHA}" -o "dist/tuna-${TAG}-linux-amd64" ./cmd/tuna
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -X github.com/seatrunk/tuna/internal/version.Version=${TAG} -X github.com/seatrunk/tuna/internal/version.Commit=${GITHUB_SHA}" -o "dist/tuna-${TAG}-linux-arm64" ./cmd/tuna
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X github.com/seatrunk/tuna/internal/version.Version=${TAG} -X github.com/seatrunk/tuna/internal/version.Commit=${GITHUB_SHA}" -o "dist/tuna-${TAG}-windows-amd64.exe" ./cmd/tuna
-      - name: Smoke test
-        run: |
-          set -euo pipefail
-          output="$(./dist/tuna-${TAG}-linux-amd64 version)"
-          printf '%s\n' "$output"
-          expected="{\"ok\":true,\"command\":\"version\",\"data\":{\"version\":\"${TAG}\",\"commit\":\"${GITHUB_SHA}\",\"platform\":\"linux/amd64\"},\"errors\":[]}"
-          test "$output" = "$expected"
-          output="$(./dist/tuna-${TAG}-linux-amd64 --version)"
-          printf '%s\n' "$output"
-          test "$output" = "$expected"
-      - name: Generate checksums
-        run: |
-          set -euo pipefail
+          python3 packaging/distribution.py assemble incoming dist
           cd dist
-          LC_ALL=C sha256sum "tuna-${TAG}-linux-amd64" "tuna-${TAG}-linux-arm64" "tuna-${TAG}-windows-amd64.exe" | LC_ALL=C sort -k2 > SHA256SUMS
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+          sha256sum --check --strict SHA256SUMS
+          echo "checksums=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          subject-path: |
-            dist/tuna-${{ env.TAG }}-linux-amd64
-            dist/tuna-${{ env.TAG }}-linux-arm64
-            dist/tuna-${{ env.TAG }}-windows-amd64.exe
-            dist/SHA256SUMS
+          name: tuna-${{ needs.prepare.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  # No checkout, compilation or execution of downloaded programs in this job.
+  # Dispatches on tags are dry runs too. Only the creation of a release tag in
+  # the upstream repository can request a signing identity or publish assets.
+  publish:
+    needs: [prepare, suite, assemble]
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.repository == 'seatrunk/tuna' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false &&
+      needs.prepare.outputs.version == github.ref_name &&
+      needs.suite.result == 'success' && needs.assemble.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tuna-${{ needs.prepare.outputs.version }}
+          path: dist
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+          digest-mismatch: error
+      - name: Recheck the tag, extracted notes and complete package before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES_SHA: ${{ needs.prepare.outputs.notes }}
+          SUMS_SHA: ${{ needs.assemble.outputs.checksums }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_TYPE" = tag
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          ref="repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME"
+          object=$(gh api "$ref" --jq '.object')
+          jq -er '.sha' <<< "$object" > tag-object
+          for _ in {1..8}; do
+            test "$(jq -er '.type' <<< "$object")" = tag || break
+            oid=$(jq -er '.sha' <<< "$object")
+            [[ "$oid" =~ ^[0-9a-f]{40}$ ]]
+            object=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$oid" --jq '.object')
+          done
+          jq -e --arg sha "$GITHUB_SHA" '.type == "commit" and .sha == $sha' <<< "$object"
+          printf '%s  %s\n' "$NOTES_SHA" notes/release-notes.md "$SUMS_SHA" dist/SHA256SUMS | sha256sum --check --strict -
+          cd dist
+          test -z "$(find . -mindepth 1 ! -type f -print -quit)"
+          export LC_ALL=C
+          printf '%s\n' LICENSE.md THIRD_PARTY_NOTICES.md musl-1.2.5.COPYRIGHT compiler-rt-21.1.2.LICENSE \
+            SBOM.spdx.json PROVENANCE.json "tuna-$GITHUB_REF_NAME-"{linux-amd64,linux-arm64,darwin-universal} \
+            "tuna-$GITHUB_REF_NAME-"{windows-amd64,windows-arm64}.exe | sort > ../expected-files
+          diff -u ../expected-files <(cut -c67- SHA256SUMS)
+          diff -u ../expected-files <(find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort)
+          sha256sum --check --strict SHA256SUMS
+      - name: Sign the binaries, SBOM, licenses, provenance and checksums
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        id: attest
+        with:
+          subject-path: dist/*
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        shell: bash
         run: |
           set -euo pipefail
-          gh release create "$TAG" dist/* --title "$TAG" --notes-file release-notes.md --verify-tag
+          test -s "$BUNDLE"
+          cp "$BUNDLE" tuna.sigstore.json
+          ref="repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME"
+          test "$(gh api "$ref" --jq .object.sha)" = "$(cat tag-object)"
+          gh release create "$GITHUB_REF_NAME" dist/* tuna.sigstore.json \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes/release-notes.md

@@ -217,6 +217,7 @@ typedef struct format {
     tuna_writer *out;
     size_t depth;
     bool pretty;
+    bool envelope;
 } format;
 
 static void indent(format *f) {
@@ -261,6 +262,35 @@ static void key(format *f, bool *first, tuna_slice name, bool escape_html) {
     tuna_write_raw(f->out, f->pretty ? TUNA_SLICE(": ") : TUNA_SLICE(":"));
 }
 
+/* The command envelope escapes literal line and paragraph separators, even
+ * inside opaque JSON strings. The stored plan preserves their source bytes.
+ * Copy all other bytes directly, including any pre-existing escapes. */
+static void raw_token(format *f, tuna_slice token) {
+    size_t start = 0;
+    size_t cursor = 0;
+    if (f->envelope && token.len != 0 && token.ptr[0] == '"') {
+        while (token.len - cursor >= 3 && f->out->result == TUNA_OK) {
+            const char *found = memchr(token.ptr + cursor, 0xe2, token.len - cursor - 2);
+            if (found == NULL) {
+                break;
+            }
+            cursor = (size_t)(found - token.ptr);
+            if ((unsigned char)found[1] == 0x80 &&
+                ((unsigned char)found[2] == 0xa8 || (unsigned char)found[2] == 0xa9)) {
+                tuna_write_raw(f->out, tuna_slice_make(token.ptr + start, cursor - start));
+                tuna_write_raw(f->out, (unsigned char)found[2] == 0xa8 ? TUNA_SLICE("\\u2028") : TUNA_SLICE("\\u2029"));
+                cursor += 3;
+                start = cursor;
+            } else {
+                cursor++;
+            }
+        }
+    }
+    if (start < token.len) {
+        tuna_write_raw(f->out, tuna_slice_make(token.ptr + start, token.len - start));
+    }
+}
+
 /* Formatting validated source tokens instead of re-encoding a tree retains
  * arbitrary-precision numbers, original string escapes and nested key order.
  * Only a depth counter is needed even at the reader's nesting limit. */
@@ -268,7 +298,7 @@ static void raw_value(format *f, tuna_slice raw) {
     size_t pos = 0;
     char previous = 0;
     if (raw.len == 0 || (raw.ptr[0] != '[' && raw.ptr[0] != '{')) {
-        tuna_write_raw(f->out, raw);
+        raw_token(f, raw);
         return;
     }
     while (pos < raw.len && f->out->result == TUNA_OK) {
@@ -303,7 +333,7 @@ static void raw_value(format *f, tuna_slice raw) {
                         pos++;
                     }
                 }
-                tuna_write_raw(f->out, tuna_slice_make(raw.ptr + start, pos - start));
+                raw_token(f, tuna_slice_make(raw.ptr + start, pos - start));
             }
         }
         previous = c;
@@ -400,19 +430,19 @@ static void task_value(format *f, const tuna_task *task, const bool *escalate) {
 }
 
 void tuna_write_task(tuna_writer *writer, const tuna_task *task, const bool *escalate) {
-    format f = {writer, 0, false};
+    format f = {writer, 0, false, true};
     task_value(&f, task, escalate);
 }
 
 void tuna_write_task_pretty(tuna_writer *writer, const tuna_task *task) {
-    format f = {writer, 0, true};
+    format f = {writer, 0, true, false};
     task_value(&f, task, NULL);
     write_char(writer, '\n');
 }
 
 void tuna_write_plan(tuna_writer *writer, const tuna_plan *plan, bool pretty) {
     static const tuna_field_name order[] = {TUNA_FIELD_SPEC_ID, TUNA_FIELD_TASKS, TUNA_FIELD_MAX_ATTEMPTS};
-    format f = {writer, 0, pretty};
+    format f = {writer, 0, pretty, false};
     size_t i;
     bool first = true;
     if (writer->result != TUNA_OK) {

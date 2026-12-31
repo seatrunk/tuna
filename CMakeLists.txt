@@ -312,6 +312,12 @@ function(tuna_configure_target target)
   target_compile_options(${target} PRIVATE ${tuna_compile_options} ${tuna_warning_options})
   target_link_options(${target} PRIVATE ${tuna_link_options})
   target_link_libraries(${target} PRIVATE ${tuna_libraries})
+  # Check narrowing and signedness conversions in project code. The upstream
+  # parser remains instrumented for address and undefined behavior checks.
+  if(TUNA_SANITIZERS AND tuna_is_clang)
+    target_compile_options(${target} PRIVATE
+      -fsanitize=implicit-integer-truncation,implicit-integer-sign-change)
+  endif()
   if(arg_TESTING)
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/src/testing")
     target_compile_definitions(${target} PRIVATE TUNA_TESTING=1)
@@ -329,12 +335,10 @@ add_executable(tuna ${TUNA_CORE_SOURCES} ${TUNA_CLI_SOURCES} ${TUNA_OS_SOURCES})
 tuna_configure_target(tuna)
 install(TARGETS tuna RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 
-if(EXISTS "${PROJECT_SOURCE_DIR}/tools/releasecheck.c")
-  add_executable(releasecheck
-    "${PROJECT_SOURCE_DIR}/tools/releasecheck.c"
-    "${PROJECT_SOURCE_DIR}/src/core/unicode_print.c")
-  tuna_configure_target(releasecheck NO_JSON)
-endif()
+add_executable(releasecheck
+  "${PROJECT_SOURCE_DIR}/tools/releasecheck.c"
+  "${PROJECT_SOURCE_DIR}/src/core/unicode_print.c")
+tuna_configure_target(releasecheck NO_JSON)
 
 if(BUILD_TESTING)
   enable_testing()
@@ -344,7 +348,5 @@ if(BUILD_TESTING)
     ${TUNA_CORE_SOURCES} ${TUNA_CLI_SOURCES} ${TUNA_OS_SOURCES} ${TUNA_TESTING_SOURCES})
   tuna_configure_target(tuna_test TESTING)
 
-  if(EXISTS "${PROJECT_SOURCE_DIR}/tests/CMakeLists.txt")
-    add_subdirectory(tests)
-  endif()
+  add_subdirectory(tests)
 endif()

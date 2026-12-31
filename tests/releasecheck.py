@@ -137,8 +137,8 @@ class ReleaseCheck(unittest.TestCase):
                     "v1..0", "v", "v1.2.٠"):
             with self.subTest(tag=tag):
                 self.extract(tag=tag, message=f'invalid tag "{tag}": expected vMAJOR.MINOR.PATCH')
-        self.extract(tag='v1.2.0\n"\\\u00a0',
-                     message='invalid tag "v1.2.0\\n\\"\\\\\\u00a0": expected vMAJOR.MINOR.PATCH')
+        self.extract(tag='v1.2.0\t"\\\u00a0',
+                     message=r'invalid tag "v1.2.0\t\"\\\u00a0": expected vMAJOR.MINOR.PATCH')
 
     def test_heading_must_be_anchored_and_exact(self):
         prose = "See " + HEADER + " inline.\n"
@@ -208,7 +208,10 @@ class ReleaseCheck(unittest.TestCase):
             (UNRELEASED + "\n- pending\n" + UNRELEASED, "line 3: duplicate [Unreleased] section"),
             (UNRELEASED + "\n## Overview", 'line 2: invalid heading "## Overview"'),
             (UNRELEASED + "\n## [Broken", 'line 2: invalid heading "## [Broken"'),
+            (UNRELEASED + "\n## [unreleased]", 'line 2: invalid version "unreleased"'),
             (UNRELEASED + "\n## [1.2.0]", 'line 2: invalid heading "## [1.2.0]"'),
+            (UNRELEASED + "\n## [1.2.0] - 2026-1-02",
+             'line 2: invalid heading "## [1.2.0] - 2026-1-02"'),
             (UNRELEASED + "\n" + HEADER + "\n" + OLD, "line 2: section 1.2.0 is empty"),
             (UNRELEASED + "\n" + HEADER + "\n## Notes", 'line 3: invalid heading "## Notes"'),
             (UNRELEASED + "\n" + HEADER + "\n- a\n\n" + HEADER + "\n- b",
