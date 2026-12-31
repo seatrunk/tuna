@@ -74,6 +74,9 @@ jobs:
           done
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Check 256 concurrent readers across two commits
+        if: matrix.name == 'ci'
+        run: python3 tests/readers.py build/tuna
       - name: Check changelog
         if: matrix.name == 'ci'
         run: build/releasecheck --check-changelog CHANGELOG.md
