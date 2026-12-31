@@ -1,0 +1,100 @@
+name: Performance
+
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Published binary used only as an external control.
+      REFERENCE_URL: https://github.com/seatrunk/tuna/releases/download/v1.3.0/tuna-v1.3.0-linux-amd64
+      REFERENCE_SHA256: 0347a883f1d1e56c62551ae261a1b0df10c3c1bb4eae98df4a8c6fdb976534b1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld ninja-build binutils time
+      - name: Tool versions
+        run: |
+          clang --version
+          ld.lld --version
+          cmake --version
+          ninja --version
+          python3 --version
+      - name: Build every strategy
+        id: build
+        run: |
+          build() {
+            local dir="build-$1"
+            cmake -S . -B "$dir" -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_C_COMPILER=clang \
+              -DTUNA_OPT="$2" \
+              -DTUNA_LTO="$3" \
+              -DTUNA_VERSION=dev \
+              -DTUNA_COMMIT="$GITHUB_SHA"
+            cmake --build "$dir" --target tuna tuna_test
+            readelf -p .comment "$dir/tuna" | grep 'LLD'
+          }
+          build O2 O2 off
+          build O3 O3 off
+          build Os Os off
+          build Oz Oz off
+          build O2-thin O2 thin
+          build O2-full O2 full
+      - name: Download the reference binary
+        id: reference
+        run: |
+          reference="$RUNNER_TEMP/tuna-reference"
+          curl -fsSL --retry 3 -o "$reference" "$REFERENCE_URL"
+          echo "$REFERENCE_SHA256  $reference" | sha256sum --check --strict
+          chmod 0755 "$reference"
+      # A reference that always fails must make the suite fail. This proves that
+      # the comparison really runs.
+      - name: Contract suite detects a wrong reference
+        run: |
+          if python3 tests/contract.py build-O2/tuna --reference /bin/false -k test_version > negative.log 2>&1; then
+            echo '::error::the contract suite ignored the reference binary'
+            exit 1
+          fi
+          grep 'reference mismatch' negative.log
+      - name: Contract suite against the reference
+        run: python3 tests/contract.py build-O2/tuna --reference "$RUNNER_TEMP/tuna-reference"
+      - name: Benchmark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.reference.outcome == 'success' }}
+        run: >-
+          python3 bench/bench.py
+          --build O2=build-O2
+          --build O3=build-O3
+          --build Os=build-Os
+          --build Oz=build-Oz
+          --build O2-thin=build-O2-thin
+          --build O2-full=build-O2-full
+          --reference "$RUNNER_TEMP/tuna-reference"
+          --reference-sha256 "$REFERENCE_SHA256"
+          --json benchmark.json
+          --summary "$GITHUB_STEP_SUMMARY"
+      - name: Upload measurements
+        if: ${{ !cancelled() && hashFiles('benchmark.json') != '' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: benchmark-${{ github.sha }}
+          path: benchmark.json
+          if-no-files-found: error

@@ -8,9 +8,24 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 
 ## [Unreleased]
 
+### Added
+
+- Native macOS and Windows arm64 support.
+- Resource limits for input size, JSON nesting, and memory, reported with exit code `2`.
+- `THIRD_PARTY_NOTICES.md` and `docs/architecture.md`.
+
+### Changed
+
+- Rewrote the CLI, release checker, and tests from Go to C17 and Python, built with CMake and Ninja. Building and testing no longer require Go.
+- Changed the license from MIT to the GNU Affero General Public License, version 3 only (`AGPL-3.0-only`). Releases up to and including `v1.3.0` remain available under the MIT License.
+- `tuna version` now reports `dev` and `unknown` unless the version and commit are set at configure time.
+- `start` and `record` now refuse a `tasks.json` or `tasks.lock` that is a symbolic link or Windows reparse point.
+- `record` now exits with code `2` when `attempts` or `max_attempts` would exceed a signed 64-bit integer.
+- I/O errors after `tasks.json` has been replaced now say that the new state is already visible.
+
 ### Fixed
 
-- Retry transient Windows file contention (`ERROR_ACCESS_DENIED` and `ERROR_SHARING_VIOLATION`) when opening `tasks.json` or `SPEC.md` and when renaming the atomic write, every 10 ms for up to 1 s; on Linux each operation is still attempted once.
+- Retry transient Windows file contention (`ERROR_ACCESS_DENIED` and `ERROR_SHARING_VIOLATION`) when opening `tasks.json` or `SPEC.md` and when renaming the atomic write, every 10 ms for up to 1 s; on Linux and macOS each operation is attempted once.
 
 ## [1.3.0] - 2026-12-22
 

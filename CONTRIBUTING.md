@@ -1,7 +1,7 @@
 # Contributing to tuna
 
 Thanks for your interest in improving tuna. This project values small,
-reviewable changes and a deterministic, dependency-free codebase.
+reviewable changes and a deterministic, self-contained codebase.
 
 ## Pull requests
 
@@ -14,16 +14,44 @@ reviewable changes and a deterministic, dependency-free codebase.
 
 ## Technical rules
 
-- Use Go 1.23 or newer.
-- Use the Go standard library only. No external dependencies.
-- Do not write comments in `.go` files, except `//go:build` directives.
-- Format all Go code with `gofmt`.
-- Run `go vet ./...` and `go test -count=1 ./...` before opening a pull
-  request. Both Linux and Windows must stay green.
+- Write portable C17 that builds with LLVM/Clang, GCC, and MSVC.
+- Do not add dependencies. yyjson is the only bundled library; do not edit the
+  files in `third_party/`.
+- Keep operating system calls in `src/os`, apart from program startup.
+- Check every allocation, size calculation, and I/O result.
+- Keep comments for constraints that the code cannot express.
+- Add or update tests for every behavior change.
+
+## Build and test
+
+You need CMake 3.21 or newer, Ninja, a supported C compiler, and Python 3.9 or
+newer:
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure --no-tests=error
+```
+
+For changes to memory handling, parsing, or persistence, also run the tests with
+sanitizers using Clang or GCC on Linux:
+
+```bash
+cmake -S . -B build-sanitizers -G Ninja -DCMAKE_BUILD_TYPE=Debug -DTUNA_SANITIZERS=ON
+cmake --build build-sanitizers
+ctest --test-dir build-sanitizers --output-on-failure --no-tests=error
+```
+
+To check the structure of the changelog, run:
+
+```bash
+build/releasecheck --check-changelog CHANGELOG.md
+```
 
 ## Required checks
 
-Every pull request must pass the `ci` and `windows` checks before merging.
+Every pull request must pass CI before merging. CI covers Linux, Windows, and
+macOS on x64 and arm64, plus sanitizers and static analysis.
 
 ## Documentation
 
@@ -42,4 +70,5 @@ produced.
 
 Contributors are credited in `README.md` and in `CHANGELOG.md` entries for the
 changes they made. By submitting a pull request you agree that your
-contribution is licensed under the repository's license.
+contribution is licensed under the GNU Affero General Public License, version 3
+only (`AGPL-3.0-only`).

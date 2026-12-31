@@ -1,146 +1,231 @@
 name: CI
 
 on:
+  workflow_call:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, development]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27"
-          cache: false
-      - name: Go version
-        run: go version
-      - name: Go vet
-        run: go vet ./...
-      - name: Go tests
-        run: go test -count=1 ./...
-      - name: Concurrent stress
-        run: go test -count=50 -run '^TestConcurrent' ./internal/cli
-      - name: Build Windows amd64
-        run: go build ./cmd/tuna
-
-  ci:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      CGO_ENABLED: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27"
-          cache: false
-      - name: Go version
-        run: go version
-      - name: Go formatting
-        run: |
-          gofmt -l .
-          test -z "$(gofmt -l .)"
-      - name: Go vet
-        run: go vet ./...
-      - name: Windows vet
-        run: GOOS=windows GOARCH=amd64 go vet ./...
-      - name: Standard library only
-        run: test "$(go list -m all)" = github.com/seatrunk/tuna
-      - name: Go tests
-        run: go test -count=1 ./...
-      - name: Build Windows amd64
-        run: GOOS=windows GOARCH=amd64 go build ./cmd/tuna
-      - name: Build Linux amd64
-        run: GOOS=linux GOARCH=amd64 go build ./cmd/tuna
-      - name: Build Linux arm64
-        run: GOOS=linux GOARCH=arm64 go build ./cmd/tuna
-      - name: Check changelog
-        run: go run ./cmd/releasecheck --check-changelog CHANGELOG.md
-      - name: Error code acceptance
+  # The matrix names are the check names. "ci" and "windows" are the primary
+  # Linux x64 and Windows x64 checks and must keep these exact names.
+  unix:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ci, runner: ubuntu-latest, cc: clang, platform: linux/amd64 }
+          - { name: linux-x64-gcc, runner: ubuntu-latest, cc: gcc, platform: linux/amd64 }
+          - { name: linux-arm64, runner: ubuntu-26.04-arm, cc: clang, platform: linux/arm64 }
+          - { name: macos-x64, runner: macos-26-intel, cc: /usr/bin/clang, platform: darwin/amd64 }
+          - { name: macos-arm64, runner: macos-26, cc: /usr/bin/clang, platform: darwin/arm64 }
+    defaults:
+      run:
         shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Vendored source checksums
+        working-directory: third_party/yyjson
+        run: shasum -a 256 -c SHA256SUMS
+      - name: Tool versions
         run: |
-          set -euo pipefail
-          for code in SPEC_NOT_APPROVED SPEC_ID_MISMATCH MISSING_FIELD DUPLICATE_TASK_ID UNKNOWN_DEPENDENCY INVALID_STATUS INVALID_ATTEMPTS INVALID_MAX_ATTEMPTS INVALID_TIER CYCLE_DETECTED EMPTY_FILES_SCOPE INVALID_PATH SCOPE_COLLISION INVALID_VERIFICATION TASK_NOT_FOUND INVALID_TRANSITION UNMET_DEPENDENCIES LOCK_TIMEOUT; do
-            output=$(go test -count=1 -v -run "^TestErrorCodes/$code$" ./...)
-            printf '%s\n' "$output"
-            grep -q -- "--- PASS: TestErrorCodes/$code " <<< "$output"
+          "${{ matrix.cc }}" --version
+          cmake --version
+          ninja --version
+          python3 --version
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER="${{ matrix.cc }}"
+          -DPython3_EXECUTABLE="$(command -v python3)"
+          -DTUNA_VERSION=dev
+          -DTUNA_COMMIT="$GITHUB_SHA"
+      - name: Build
+        run: cmake --build build
+      - name: Linked with lld
+        if: runner.os == 'Linux' && matrix.cc == 'clang'
+        run: readelf -p .comment build/tuna | grep 'LLD'
+      - name: Version, commit and platform
+        env:
+          EXPECTED_PLATFORM: ${{ matrix.platform }}
+        run: |
+          build/tuna version | tee version.json
+          jq -e --arg commit "$GITHUB_SHA" --arg platform "$EXPECTED_PLATFORM" \
+            '.data == {version: "dev", commit: $commit, platform: $platform}' version.json
+      - name: Required tests are registered
+        run: |
+          tests=$(ctest --test-dir build -N)
+          printf '%s\n' "$tests"
+          for name in contract stress faults; do
+            grep -Eq "Test +#[0-9]+: $name\$" <<< "$tests"
           done
-      - name: TestEscalation
-        shell: bash
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Check changelog
+        if: matrix.name == 'ci' && hashFiles('tools/releasecheck.c') != ''
+        run: build/releasecheck --check-changelog CHANGELOG.md
+
+  windows-native:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, runner: windows-latest, cc: clang-cl, arch: amd64, component: x86.x64 }
+          - { name: windows-x64-msvc, runner: windows-latest, cc: cl, arch: amd64, component: x86.x64 }
+          - { name: windows-arm64, runner: windows-11-arm, cc: clang-cl, arch: arm64, component: ARM64 }
+          - { name: windows-arm64-msvc, runner: windows-11-arm, cc: cl, arch: arm64, component: ARM64 }
+    env:
+      # Rounds of concurrent starts in the stress test.
+      TUNA_STRESS_ROUNDS: "50"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Visual Studio environment
+        env:
+          VS_ARCH: ${{ matrix.arch }}
+          VS_COMPONENT: Microsoft.VisualStudio.Component.VC.Tools.${{ matrix.component }}
         run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestEscalation$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestEscalation " <<< "$output"
-      - name: TestRoundTripExtras
-        shell: bash
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires $env:VS_COMPONENT -property installationPath
+          if (-not $vs) { throw "No Visual Studio installation provides $env:VS_COMPONENT" }
+          $devcmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          $lines = cmd /s /c "`"$devcmd`" -no_logo -arch=$env:VS_ARCH -host_arch=$env:VS_ARCH && set"
+          if ($LASTEXITCODE -ne 0) { throw "VsDevCmd.bat failed with exit code $LASTEXITCODE" }
+          $loaded = $false
+          foreach ($line in $lines) {
+            if ($line -notmatch '^([^=]+)=(.*)$') { continue }
+            $name, $value = $Matches[1], $Matches[2]
+            if ($name -eq 'VCToolsInstallDir') { $loaded = $true }
+            if ([Environment]::GetEnvironmentVariable($name) -cne $value) {
+              "$name=$value" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            }
+          }
+          if (-not $loaded) { throw 'VsDevCmd.bat did not load the C++ toolset' }
+      - name: Configure
+        env:
+          CC_NAME: ${{ matrix.cc }}
         run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestRoundTripExtras$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestRoundTripExtras " <<< "$output"
-      - name: TestConcurrentStart
-        shell: bash
+          function Resolve-Tool($name) {
+            (Get-Command $name -CommandType Application -ErrorAction Stop |
+              Select-Object -First 1).Source.Replace('\', '/')
+          }
+          $options = @(
+            '-S', '.', '-B', 'build', '-G', 'Ninja',
+            '-DCMAKE_BUILD_TYPE=Release',
+            "-DCMAKE_C_COMPILER=$(Resolve-Tool $env:CC_NAME)",
+            "-DPython3_EXECUTABLE=$(Resolve-Tool python)",
+            '-DTUNA_VERSION=dev',
+            "-DTUNA_COMMIT=$env:GITHUB_SHA"
+          )
+          if ($env:CC_NAME -eq 'clang-cl') {
+            $options += "-DCMAKE_LINKER=$(Resolve-Tool lld-link)"
+          }
+          $options
+          cmake @options
+      - name: Build
+        run: cmake --build build
+      - name: Version, commit and platform
+        env:
+          EXPECTED_PLATFORM: windows/${{ matrix.arch }}
         run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestConcurrentStart$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestConcurrentStart " <<< "$output"
-      - name: TestEnvelope
-        shell: bash
+          $output = & build/tuna.exe version
+          if ($LASTEXITCODE -ne 0) { throw "tuna version failed with exit code $LASTEXITCODE" }
+          $output
+          $data = ($output | ConvertFrom-Json).data
+          if ($data.version -cne 'dev') { throw 'Unexpected version' }
+          if ($data.commit -cne $env:GITHUB_SHA) { throw "Expected commit $env:GITHUB_SHA" }
+          if ($data.platform -cne $env:EXPECTED_PLATFORM) { throw "Expected platform $env:EXPECTED_PLATFORM" }
+      - name: Required tests are registered
         run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestEnvelope$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestEnvelope " <<< "$output"
-      - name: TestStalled
+          $tests = ctest --test-dir build -N
+          $tests
+          foreach ($name in 'contract', 'stress', 'faults') {
+            if (-not ($tests -match "Test +#\d+: $name$")) { throw "Test $name is not registered" }
+          }
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+
+  sanitizers:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: sanitizers-arena, isolated: "OFF" }
+          - { name: sanitizers-isolated, isolated: "ON" }
+    env:
+      ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1:detect_stack_use_after_return=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    defaults:
+      run:
         shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestStalled$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestStalled " <<< "$output"
-      - name: TestLargePlan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=clang
+          -DPython3_EXECUTABLE="$(command -v python3)"
+          -DTUNA_VERSION=dev
+          -DTUNA_COMMIT="$GITHUB_SHA"
+          -DTUNA_SANITIZERS=ON
+          -DTUNA_ARENA_ISOLATED=${{ matrix.isolated }}
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+      # Isolated arenas exist only in the test binary, so the contract suite
+      # also has to run against it.
+      - name: Contract suite on the test binary
+        run: python3 tests/contract.py build/tuna_test
+
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
         shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=clang
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      # The excluded checker rejects every memcpy and snprintf in favor of
+      # Annex K functions that the supported C libraries do not provide.
+      - name: Clang static analyzer
         run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestLargePlan$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestLargePlan " <<< "$output"
-      - name: TestPaths
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestPaths$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestPaths " <<< "$output"
-      - name: TestCycleTerminates
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestCycleTerminates$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestCycleTerminates " <<< "$output"
-      - name: TestNoLockWithoutTasks
-        shell: bash
-        run: |
-          set -euo pipefail
-          output=$(go test -count=1 -v -run '^TestNoLockWithoutTasks$' ./...)
-          printf '%s\n' "$output"
-          grep -q -- "--- PASS: TestNoLockWithoutTasks " <<< "$output"
+          clang-tidy --version
+          find src -name '*.c' -print0 |
+            xargs -0 -n 1 -P "$(nproc)" clang-tidy -p build --quiet \
+              --checks='-*,clang-analyzer-*,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling' \
+              --warnings-as-errors='*'

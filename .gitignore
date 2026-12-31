@@ -1,0 +1,8 @@
+/build/
+/build-*/
+/dist/
+/compile_commands.json
+/CMakeUserPresets.json
+__pycache__/
+*.py[cod]
+.DS_Store

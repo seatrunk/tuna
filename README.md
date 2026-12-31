@@ -5,21 +5,21 @@
 <h1 align="center">tuna</h1>
 
 <p align="center">
-  <strong>Deterministic contract gate for multi-agent workflows: frozen specs, collision-free scopes, atomic claims, and a no-LLM circuit breaker in one zero-dependency binary.</strong>
+  <strong>Deterministic contract gate for multi-agent workflows: frozen specs, collision-free scopes, atomic claims, and a no-LLM circuit breaker in one self-contained binary.</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/seatrunk/tuna/actions/workflows/ci.yml"><img src="https://github.com/seatrunk/tuna/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
-  <img src="https://img.shields.io/badge/Go-%3E%3D%201.23-00ADD8?style=flat-square&logo=go" alt="Go >= 1.23" />
-  <img src="https://img.shields.io/badge/dependencies-0%20(stdlib%20only)-2ea44f?style=flat-square" alt="Zero dependencies" />
-  <img src="https://img.shields.io/badge/platforms-linux%2Famd64%20%7C%20linux%2Farm64%20%7C%20windows%2Famd64-1f2937?style=flat-square" alt="Platforms: linux/amd64, linux/arm64, windows/amd64" />
-  <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License: MIT" />
+  <img src="https://img.shields.io/badge/C-17-00599C?style=flat-square&logo=c" alt="C17" />
+  <img src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows%20%7C%20macOS-1f2937?style=flat-square" alt="Platforms: Linux, Windows, macOS" />
+  <img src="https://img.shields.io/badge/license-AGPL--3.0--only-blue?style=flat-square" alt="License: AGPL-3.0-only" />
 </p>
 
 <p align="center">
   <a href="#why-tuna">Why Tuna?</a> ·
   <a href="#quickstart-60-seconds">Quickstart</a> ·
   <a href="#reference">Reference</a> ·
+  <a href="#building-and-testing">Building</a> ·
   <a href="#versioning--releases">Releases</a> ·
   <a href="#contributing">Contributing</a>
 </p>
@@ -34,9 +34,9 @@ Parallel work on a shared codebase fails in predictable ways: two workers touch 
 - **Zero file collisions:** `files_scope` paths are normalized (always `/`) and compared for exact or directory-prefix overlap. Both `validate` and `start` refuse scope collisions.
 - **Atomic claims under a kernel lock:** `start` and `record` take an exclusive OS file lock, re-read state inside it, and replace `tasks.json` atomically. When two processes race to claim the same task, exactly one wins.
 - **Tier escalation and a deterministic circuit breaker:** each `--fail` increments `attempts`, escalates `tier` (`low -> medium -> high`), and blocks the task once it reaches its effective `max_attempts`, returning `escalate: true`. No timers, randomness, or model calls are involved.
-- **No LLM, no network, no dependencies:** Tuna is built only on the Go standard library. It makes no network calls, knows nothing about models or prompts, and never touches Git branches or commits. It governs only the contract and the state in `tasks.json`.
-- **Value-preserving state:** unknown metadata fields (`title`, `branch`, `thread`, `pr`, `sha`, `covers`, etc.) keep their values, including large numbers and nested objects, as `json.RawMessage`; rewrites may re-indent the JSON but do not change the data.
-- **Deterministic and portable:** read-only commands (`validate`, `next`, `status`) produce identical output from the same inputs on Linux and Windows; only `start` records the current UTC timestamp.
+- **No LLM, no network, no services:** Tuna is a single C17 program. Its only bundled library is [yyjson](third_party/yyjson/README.md), compiled into the binary. There is no daemon, server, or deployment step. It makes no network calls, knows nothing about models or prompts, and never touches Git branches or commits. It governs only the contract and the state in `tasks.json`.
+- **Value-preserving state:** unknown metadata fields (`title`, `branch`, `thread`, `pr`, `sha`, `covers`, etc.) keep their values, including large numbers and nested objects, exactly; rewrites may re-indent the JSON but do not change the data.
+- **Deterministic and portable:** read-only commands (`validate`, `next`, `status`) produce identical output from the same inputs on Linux, Windows, and macOS; only `start` and `record --reopen` write the current UTC time to `tasks.json`.
 
 ### How it fits together
 
@@ -69,7 +69,7 @@ SPEC.md + tasks.json
 
 ### 1. Install
 
-`v1.3.0` ships `linux/amd64`, `linux/arm64`, and `windows/amd64` binaries plus `SHA256SUMS`, build provenance attestations, and the `tuna version` / `tuna --version` commands. Download the Linux binary, verify it against `SHA256SUMS`, and put it on your `PATH`:
+The latest published release, `v1.3.0`, ships `linux/amd64`, `linux/arm64`, and `windows/amd64` binaries plus `SHA256SUMS`, build provenance attestations, and the `tuna version` / `tuna --version` commands. Download the Linux binary, verify it against `SHA256SUMS`, and put it on your `PATH`:
 
 ```bash
 TAG=v1.3.0   # use the latest release tag
@@ -82,11 +82,17 @@ install -D -m 0755 "tuna-${TAG}-linux-amd64" "$HOME/.local/bin/tuna"
 
 On Windows use `tuna-${TAG}-windows-amd64.exe` and compare `Get-FileHash -Algorithm SHA256` with the matching line in `SHA256SUMS`. Make sure `$HOME/.local/bin` is on your `PATH`.
 
-To build from source instead, install with Go 1.23 or newer:
+`v1.3.0` predates the C17 implementation in this source tree. To run the current source, build it with CMake 3.21 or newer, Ninja, and a C17 compiler:
 
 ```bash
-go install github.com/seatrunk/tuna/cmd/tuna@latest
+git clone https://github.com/seatrunk/tuna.git
+cd tuna
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build
+cmake --install build --prefix "$HOME/.local"
 ```
+
+See [Building and Testing](#building-and-testing) for compilers, options, and tests.
 
 ### 2. Create a minimal workspace
 
@@ -112,8 +118,8 @@ mkdir -p .agent-ops/demo
     {
       "id": "T-01",
       "depends_on": [],
-      "files_scope": ["internal/hello/"],
-      "verification": "go test ./internal/hello",
+      "files_scope": ["src/hello/"],
+      "verification": "ctest --test-dir build -R hello",
       "status": "pending",
       "attempts": 0,
       "tier": "low"
@@ -133,19 +139,19 @@ tuna validate --slug demo
 # {"ok":true,"command":"validate","data":{"spec_id":"SPEC-001","max_attempts":3,"task_count":1},"errors":[]}
 
 tuna next --slug demo
-# {"ok":true,"command":"next","data":{"ready":[{"id":"T-01","depends_on":[],"files_scope":["internal/hello/"],"verification":"go test ./internal/hello","status":"pending","attempts":0,"tier":"low"}],"blocked_tasks":[]},"errors":[]}
+# {"ok":true,"command":"next","data":{"ready":[{"id":"T-01","depends_on":[],"files_scope":["src/hello/"],"verification":"ctest --test-dir build -R hello","status":"pending","attempts":0,"tier":"low"}],"blocked_tasks":[]},"errors":[]}
 
 tuna start T-01 --slug demo
-# {"ok":true,"command":"start","data":{"id":"T-01","depends_on":[],"files_scope":["internal/hello/"],"verification":"go test ./internal/hello","status":"running","attempts":0,"tier":"low","started_at":"2026-01-01T00:00:00Z"},"errors":[]}
+# {"ok":true,"command":"start","data":{"id":"T-01","depends_on":[],"files_scope":["src/hello/"],"verification":"ctest --test-dir build -R hello","status":"running","attempts":0,"tier":"low","started_at":"2026-01-01T00:00:00Z"},"errors":[]}
 
 tuna record T-01 --review --slug demo
-# {"ok":true,"command":"record","data":{"id":"T-01","depends_on":[],"files_scope":["internal/hello/"],"verification":"go test ./internal/hello","status":"in_review","attempts":0,"tier":"low","started_at":"2026-01-01T00:00:00Z"},"errors":[]}
+# {"ok":true,"command":"record","data":{"id":"T-01","depends_on":[],"files_scope":["src/hello/"],"verification":"ctest --test-dir build -R hello","status":"in_review","attempts":0,"tier":"low","started_at":"2026-01-01T00:00:00Z"},"errors":[]}
 
 tuna record T-01 --success --slug demo
-# {"ok":true,"command":"record","data":{"id":"T-01","depends_on":[],"files_scope":["internal/hello/"],"verification":"go test ./internal/hello","status":"done","attempts":0,"tier":"low","started_at":"2026-01-01T00:00:00Z"},"errors":[]}
+# {"ok":true,"command":"record","data":{"id":"T-01","depends_on":[],"files_scope":["src/hello/"],"verification":"ctest --test-dir build -R hello","status":"done","attempts":0,"tier":"low","started_at":"2026-01-01T00:00:00Z"},"errors":[]}
 
 tuna status --slug demo
-# {"ok":true,"command":"status","data":{"spec_id":"SPEC-001","max_attempts":3,"complete":true,"counts":{"total":1,"pending":0,"running":0,"in_review":0,"done":1,"blocked":0},"blocked_tasks":[],"stalled_tasks":[],"tasks":[{"id":"T-01","depends_on":[],"files_scope":["internal/hello/"],"verification":"go test ./internal/hello","status":"done","attempts":0,"tier":"low","started_at":"2026-01-01T00:00:00Z"}]},"errors":[]}
+# {"ok":true,"command":"status","data":{"spec_id":"SPEC-001","max_attempts":3,"complete":true,"counts":{"total":1,"pending":0,"running":0,"in_review":0,"done":1,"blocked":0},"blocked_tasks":[],"stalled_tasks":[],"tasks":[{"id":"T-01","depends_on":[],"files_scope":["src/hello/"],"verification":"ctest --test-dir build -R hello","status":"done","attempts":0,"tier":"low","started_at":"2026-01-01T00:00:00Z"}]},"errors":[]}
 ```
 
 That is the full task lifecycle: validate the plan, discover ready work, claim it atomically, record review and completion, and read the consolidated status.
@@ -186,7 +192,7 @@ Precedence rules, in order:
 
 An empty or whitespace-only `--root` is a usage error (exit `2`), and a non-existent root fails with exit `2` when files are resolved. A non-empty `TUNA_ROOT` that is only whitespace is ignored, falling back to `.agent-ops`. Explicit `--spec` / `--tasks` overrides still take precedence over the resolved root.
 
-Usage errors, unknown flags, invalid slugs, malformed flag values, and wrong positional arguments return exit `2` with empty stdout and a plain-text message on stderr.
+There is no `help` command or `--help` flag; this reference documents every command and flag. Usage errors, unknown flags, invalid slugs, malformed flag values, and wrong positional arguments return exit `2` with empty stdout and a plain-text message on stderr.
 
 ---
 
@@ -209,7 +215,7 @@ tuna validate --spec .agent-ops/my-feature/SPEC.md --tasks .agent-ops/my-feature
 - **SPEC header:** Reads only the lines before the first `## ` and requires `- **Status:** APPROVED` (backticks optional) and `- **ID:** <value>` matching the `spec_id` in `tasks.json`.
 - **Structural integrity:** Required, unique IDs; each task must be an object with a non-empty string `id`; `depends_on` must be an array of strings (or `null`); `depends_on` must point to existing IDs; a valid `status`; `attempts >= 0`; `max_attempts >= 1` at the root and, when present, in the optional per-task `max_attempts` (emitting `INVALID_MAX_ATTEMPTS` with the `task_id` for a task-level value); and `tier` in `{low, medium, high}`.
 - **Cycle detection:** Rejects any cycle in `depends_on` (including self-dependency) and reports the cycle path.
-- **`files_scope` normalization:** Normalizes paths with `path.Clean` (always `/`), keeps the trailing `/` for directories, and rejects absolute paths, `..`, `:`, `\`, and globs (`*`, `?`, `[`).
+- **`files_scope` normalization:** Normalizes paths lexically (always `/`), keeps the trailing `/` for directories, and rejects absolute paths, `..`, `:`, `\`, and globs (`*`, `?`, `[`).
 - **Scope collision between parallel tasks:** For every pair `(A, B)` with `status != "done"` and no transitive ancestry relation in the DAG, fails if the paths are equal or if one directory is a prefix of the other.
 - **`verification` syntax:** Static validation; the command is never executed:
   - Non-empty, single-line string (no `\n` or `\r`).
@@ -264,7 +270,7 @@ tuna record T-01 --review --slug my-feature
 tuna record T-01 --success --slug my-feature
 
 # Verification, review, or merge failed
-tuna record T-01 --fail --reason "go test ./internal/dag failed in TestCycle" --slug my-feature
+tuna record T-01 --fail --reason "ctest -R graph failed in the cycle test" --slug my-feature
 
 # Block a task directly
 tuna record T-01 --block --reason "spec contradicts the code" --slug my-feature
@@ -290,7 +296,7 @@ The returned `data` is always the updated task.
   - with `--extra-attempts` omitted and `attempts < limit`, it grants `extra_attempts = 0` and neither creates nor changes `task.max_attempts`;
   - with `--extra-attempts N`, it grants `extra_attempts = N` and sets `task.max_attempts = max(limit, attempts) + N`.
 
-  These formulas run in Go `int` with no overflow check, so the results are exact whenever the sum fits in `int`. The global `max_attempts` at the root of `tasks.json` is never changed. Success returns exit `0` with the updated task in `data` and never adds an `escalate` field; unlike `--fail` and `--block`, which overwrite `escalate` in the response, `--reopen` preserves a pre-existing unknown `escalate` field of the task as an ordinary extra field. When `record --reopen` appends to the target task's existing `reopen_history`, that value must be a JSON array of objects: a malformed value fails with exit `2` without rewriting `tasks.json`, and existing entries keep their fields, including unknown ones, across round-trips and later reopens.
+  These formulas use signed 64-bit integers. If the new limit would not fit, the command exits `2` without rewriting `tasks.json`. The global `max_attempts` at the root of `tasks.json` is never changed. Success returns exit `0` with the updated task in `data` and never adds an `escalate` field; unlike `--fail` and `--block`, which overwrite `escalate` in the response, `--reopen` preserves a pre-existing unknown `escalate` field of the task as an ordinary extra field. When `record --reopen` appends to the target task's existing `reopen_history`, that value must be a JSON array of objects: a malformed value fails with exit `2` without rewriting `tasks.json`, and existing entries keep their fields, including unknown ones, across round-trips and later reopens.
 
 #### 5. `tuna status`
 
@@ -313,7 +319,7 @@ Fields returned in `data`:
 
 #### 6. `tuna version` / `tuna --version`
 
-Available since `v1.3.0`, in both release binaries and `go install` builds. Prints the resolved version, commit, and platform without reading any plan or `SPEC.md` file and without creating `tasks.lock`.
+Available since `v1.3.0`. Prints the resolved version, commit, and platform without reading any plan or `SPEC.md` file and without creating `tasks.lock`.
 
 ```bash
 tuna version
@@ -323,10 +329,10 @@ tuna --version
 Both forms exit `0` with:
 
 ```json
-{"ok":true,"command":"version","data":{"version":"<v>","commit":"<c>","platform":"<goos>/<goarch>"},"errors":[]}
+{"ok":true,"command":"version","data":{"version":"<v>","commit":"<c>","platform":"<system>/<architecture>"},"errors":[]}
 ```
 
-Release builds inject the version and commit at link time (`-ldflags "-X ..."`). Otherwise the values fall back to Go build information: the module version for `go install` builds (or `"dev"`), the VCS revision (with `-dirty` appended when the worktree was modified, or `"unknown"`), and the runtime platform such as `linux/amd64`, `linux/arm64`, or `windows/amd64`. Any extra argument or flag returns exit `2` with empty stdout and a plain-text message on stderr.
+The version and commit are set at configure time with `-DTUNA_VERSION=<v>` and `-DTUNA_COMMIT=<c>`. They default to `dev` and `unknown`; the build does not query Git. The platform combines `linux`, `windows`, or `darwin` with `amd64` or `arm64`. Any extra argument or flag returns exit `2` with empty stdout and a plain-text message on stderr.
 
 ---
 
@@ -375,8 +381,8 @@ Idempotent successes that do not rewrite the file: `record --review` on `in_revi
     {
       "id": "T-01",
       "depends_on": [],
-      "files_scope": ["internal/api/", "cmd/app/main.go"],
-      "verification": "go test ./internal/api",
+      "files_scope": ["src/api/", "src/app/main.c"],
+      "verification": "ctest --test-dir build -R api",
       "status": "pending",
       "attempts": 0,
       "tier": "low",
@@ -393,7 +399,7 @@ Idempotent successes that do not rewrite the file: `record --review` on `in_revi
 - **Read defaults:** An omitted root `max_attempts` means `3`; an omitted `attempts` means `0`; an omitted or `null` `depends_on` means `[]`. Omitted optional fields stay omitted on rewrite until Tuna changes their values.
 - **Per-task `max_attempts`:** Optional integer `>= 1` that overrides the global `max_attempts` for that task only; the root value is never changed by this override.
 - **`reopen_history`:** Optional array of `{at, reason, previous_blocked_reason, extra_attempts}` objects appended by `record --reopen`, preserved across rewrites and later reopens.
-- **Extra field preservation:** Any field outside Tuna's schema (`title`, `thread`, `branch`, `pr`, `sha`, `covers`, etc.) is kept intact as `json.RawMessage`, preserving arbitrary numeric precision and nested structure.
+- **Extra field preservation:** Any field outside Tuna's schema (`title`, `thread`, `branch`, `pr`, `sha`, `covers`, etc.) is kept intact, preserving arbitrary numeric precision and nested structure.
 - **Root formatting:** 2-space indentation, root keys in order `spec_id`, `tasks`, `max_attempts`, then unknown root keys in alphabetical order, and a trailing `\n`.
 - **Canonical formatting:** 2-space indentation, known task keys in this schema order — `id`, `depends_on`, `files_scope`, `verification`, `status`, `attempts`, `tier`, `started_at`, `last_error`, `blocked_reason`, `max_attempts`, `reopen_history` — followed by unknown keys in alphabetical order, and a trailing `\n`.
 
@@ -402,14 +408,38 @@ Idempotent successes that do not rewrite the file: `record --review` on `in_revi
 ### Concurrency and Kernel Lock
 
 1. Before creating any lock file, `start` and `record` check that `tasks.json` exists and is a readable regular file (avoiding orphan `tasks.lock` files on path errors).
-2. They acquire a non-blocking exclusive lock on the permanent sentinel `tasks.lock` alongside the resolved tasks file (`os.OpenFile` with `O_CREATE|O_RDWR`, never removed, which rules out TOCTOU races):
-   - **Linux (`//go:build linux`):** `syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)`
-   - **Windows (`//go:build windows`):** `LockFileEx` via `kernel32.dll`
+2. They open the permanent sentinel `tasks.lock` next to the resolved tasks file, creating it if needed and never removing it, and request a non-blocking exclusive lock:
+   - **Linux and macOS:** `flock` with `LOCK_EX | LOCK_NB`
+   - **Windows:** `LockFileEx` with `LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY`
 3. They poll every `10 ms` for up to `2 s`; if time runs out, they return exit `1` with `LOCK_TIMEOUT`.
-4. They read `tasks.json` inside the lock, apply the change, and replace the file atomically via a `.tuna-*` temporary file in the same directory + `Sync()` + `os.Rename()`.
-5. On Windows, opening `tasks.json` or `SPEC.md` and the final `os.Rename()` of the atomic write are retried when the OS returns `ERROR_ACCESS_DENIED` (`5`) or `ERROR_SHARING_VIOLATION` (`32`), waiting `10 ms` between attempts up to a `1 s` deadline before returning the error. On Linux, each operation is attempted once with no retry.
+4. They read `tasks.json` again inside the lock, apply the change, write and sync a `.tuna-*` temporary file in the same directory, and rename it over `tasks.json`. Linux and macOS then sync the directory; Windows requests a write-through move.
+5. On Windows, opening `tasks.json` or `SPEC.md` and the final rename are retried when the OS returns `ERROR_ACCESS_DENIED` (`5`) or `ERROR_SHARING_VIOLATION` (`32`), waiting `10 ms` between attempts up to a `1 s` deadline before returning the error. On Linux and macOS, each operation is attempted once with no retry.
 
 Read-only commands (`validate`, `next`, `status`) and `version` never acquire the lock and never write `tasks.json`; `tasks.lock` is only created on demand by `start` / `record`.
+
+#### Filesystem assumptions
+
+- Keep plans on a local filesystem with working exclusive locks and atomic same-directory renames. Network and synchronized folders are not covered by these guarantees.
+- The lock is advisory between Tuna processes. Do not edit `tasks.json` with another program while `start` or `record` is running, and do not delete `tasks.lock`.
+- Readers see the complete old file or the complete new file, not a partial write.
+- `start` and `record` refuse a `tasks.json` or `tasks.lock` that is a symbolic link (or a Windows reparse point), and a `tasks.lock` with extra hard links. Read-only commands follow links to regular files. A linked parent directory is accepted.
+
+#### Interrupted writes
+
+If a mutation fails before the rename, `tasks.json` is unchanged. After the rename, the new state is already visible even if a later step fails, such as syncing the directory or writing to stdout. Tuna then exits `2` and adds `replacement already visible, check state before retrying` to stderr. A killed process or a lost connection may leave no message at all.
+
+**When the outcome of `start` or `record` is unknown, run `tuna status` before retrying.** Repeating `record --fail`, for example, could be rejected or count against a later run. A killed process can also leave a `.tuna-*` file, which is safe to delete once no Tuna process is using the plan.
+
+#### Resource limits
+
+| Resource | Limit |
+| :--- | :--- |
+| `tasks.json` size | 256 MiB |
+| JSON nesting | 10,000 levels |
+| `SPEC.md` header line | less than 64 KiB |
+| Memory managed by one Tuna process | 8 GiB |
+
+Exceeding a limit returns exit `2`. These are safety ceilings, not recommended plan sizes.
 
 ---
 
@@ -426,7 +456,7 @@ Every command writes a single-line JSON object to stdout with four top-level key
     {
       "code": "SCOPE_COLLISION",
       "task_id": "T-02",
-      "message": "scope collision: T-02 (internal/api/) and T-03 (internal/api/routes.go)"
+      "message": "scope collision: T-02 (src/api/) and T-03 (src/api/routes.c)"
     }
   ]
 }
@@ -440,7 +470,7 @@ The example above is pretty-printed for readability; real output is compact on o
 | :---: | :--- | :--- | :--- |
 | **`0`** | Success | JSON envelope (`"ok": true`) | Empty |
 | **`1`** | Domain rule violation | JSON envelope (`"ok": false`, `errors` list) | Empty |
-| **`2`** | Usage error, invalid flag/value, missing or unreadable file, malformed JSON, or malformed `reopen_history` | Empty | Plain-text message |
+| **`2`** | Usage error, invalid flag/value, missing or unreadable file, malformed JSON, malformed `reopen_history`, resource limit, or I/O failure | Empty (may be partial if writing stdout fails) | Plain-text message |
 
 #### Closed Error Code Catalog (v1)
 
@@ -478,11 +508,48 @@ The example above is pretty-printed for readability; real output is compact on o
 
 ---
 
+## Building and Testing
+
+You need CMake 3.21 or newer, Ninja, and one of these compilers: LLVM/Clang or GCC on Linux, Apple Clang on macOS, or `clang-cl` or MSVC `cl` on Windows. The tests also need Python 3.9 or newer, with no extra packages. The build downloads nothing.
+
+```bash
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
+cmake --build build
+ctest --test-dir build --output-on-failure --no-tests=error
+```
+
+Use `-DCMAKE_C_COMPILER=gcc` for GCC. On Windows, run the same commands from a Visual Studio developer prompt with `clang-cl` or `cl`.
+
+| Option | Default | Purpose |
+| :--- | :--- | :--- |
+| `TUNA_VERSION`, `TUNA_COMMIT` | `dev`, `unknown` | Values reported by `tuna version` |
+| `TUNA_OPT` | `O2` | `O2`, `O3`, `Os`, or `Oz` (`cl` accepts `O2` and `Os`) |
+| `TUNA_LTO` | `off` | `off`, `thin`, or `full` (`thin` requires Clang) |
+| `TUNA_STATIC` | `OFF` | Static PIE on Linux; requires a musl toolchain |
+| `TUNA_SANITIZERS` | `OFF` | Address and undefined behavior sanitizers (address only with `cl`; not available with `clang-cl`) |
+| `BUILD_TESTING` | `ON` | Build and register the tests |
+
+| Target | C runtime |
+| :--- | :--- |
+| Linux x64 and arm64 | musl, statically linked with `TUNA_STATIC=ON` |
+| Windows x64 and arm64 | Microsoft C runtime, statically linked |
+| macOS x64 and arm64 | System libraries; pass `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"` for a Universal binary |
+
+CTest runs three suites: `contract` checks the command-line behavior, `stress` checks concurrent processes, and `faults` checks failures during allocation, locking, and persistence. To compare the contract with an earlier Tuna binary, which is optional, run:
+
+```bash
+python3 tests/contract.py build/tuna --reference /path/to/earlier/tuna
+```
+
+See [`docs/architecture.md`](docs/architecture.md) for the source layout and design.
+
+---
+
 ## Versioning & Releases
 
 Tuna follows [Semantic Versioning](https://semver.org/). In the `1.x` series, the versioned contract consists of the `tasks.json` schema, the JSON output envelope, the closed error code catalog, and the exit codes `0`, `1`, and `2`. User-visible changes are recorded in [`CHANGELOG.md`](CHANGELOG.md) in Keep a Changelog format, and each tag `vX.Y.Z` publishes release notes extracted from that file.
 
-`v1.3.0` ships statically linked binaries built from the tagged source with `CGO_ENABLED=0`, `-trimpath`, and link-time version and commit metadata for the three official platforms:
+The published `v1.3.0` binaries come from the earlier Go implementation and cover three platforms:
 
 | Platform | Artifact |
 | :--- | :--- |
@@ -496,7 +563,7 @@ The `v1.3.0` release includes a `SHA256SUMS` file covering all three binaries, a
 
 ## Contributing
 
-Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. In short: keep one scope per pull request, use Go 1.23 or newer and the standard library only, format with `gofmt`, and make sure `go vet ./...` and `go test -count=1 ./...` pass on Linux and Windows. Contract changes (flags, schema, error codes, exit codes, state semantics, or locking) should be discussed in an issue first, and every pull request must pass the `ci` and `windows` checks.
+Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request. In short: keep one scope per pull request, write portable C17, add no dependencies, and make sure the CTest suites pass. Contract changes (flags, schema, error codes, exit codes, state semantics, or locking) should be discussed in an issue first, and every pull request must pass CI.
 
 ---
 
@@ -516,4 +583,8 @@ Thank you to everyone who has contributed to Tuna.
 
 ## License
 
-Tuna is released under the [MIT License](LICENSE.md).
+Copyright (C) 2026 Ricardo Margalho
+
+Tuna is free software: you can redistribute it and/or modify it under the terms of the [GNU Affero General Public License](LICENSE.md), version 3 only (`AGPL-3.0-only`). No later version applies. Tuna is distributed without any warranty; see the license for details.
+
+Releases up to and including `v1.3.0` were published under the MIT License and remain available under it. That notice and the third-party licenses are preserved in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
