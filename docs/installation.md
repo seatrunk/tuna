@@ -24,7 +24,7 @@ explains release provenance and the platform signing limits.
 
 | System | In the download folder |
 | --- | --- |
-| Windows PowerShell | `Get-FileHash -Algorithm SHA256 -LiteralPath .\tuna-v2.0.0-setup.zip` |
+| Windows PowerShell | `(Get-FileHash -Algorithm SHA256 -LiteralPath .\tuna-v2.0.0-setup.zip).Hash.ToLowerInvariant()` |
 | macOS | `shasum -a 256 tuna-v2.0.0-setup.zip` |
 | Linux | `sha256sum tuna-v2.0.0-setup.zip` |
 
@@ -48,7 +48,8 @@ and open a new terminal. Use `Get-Command tuna` to see which copy is active.
 ### Linux and macOS
 
 Open a terminal in the directory containing `INSTALL.txt`. Use a normal user
-account. On Linux the installer needs `sha256sum` or `shasum`. macOS requires
+account and a local disk with hard link support. On Linux the installer
+needs `sha256sum` or `shasum`. macOS requires
 version 13 or later. These commands are for the published version. For a
 candidate, use the directory shown in its `INSTALL.txt`.
 
@@ -61,6 +62,20 @@ tuna version
 Use `command -v tuna` to check the selected copy. If your usual PATH lacks
 this directory, add the export line once to your shell configuration, such
 as `~/.zshrc` or `~/.bashrc`, then open a new terminal.
+
+### First launch and OS prompts
+
+These binaries have no Windows Authenticode signature or Apple notarization.
+[Windows SmartScreen](https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/)
+may flag an unfamiliar download. Confirm the source and hash, keep protections
+enabled and follow the software approval policy for your computer.
+
+On macOS, if the only alert concerns an unverified developer, check the exact
+file and the source. When you trust the verified file and your policy allows
+it, review the per-app **Open Anyway** option in **System Settings → Privacy &
+Security** after the first launch attempt. See [Apple's safety guidance](https://support.apple.com/en-us/102445).
+Stop if there is a warning about damage or malware. Hosted CI checks the native
+program and installer, without reproducing browser download warnings.
 
 ### Use Tuna
 
@@ -117,7 +132,9 @@ Use the **Release** run ID. Its assembled artifact is named `tuna-dev`.
 The individual build jobs produce intermediate artifacts.
 
 Download the assembled `tuna-dev` artifact using a signed-in GitHub account.
-After verifying it, extract the inner `tuna-dev-setup.zip` and follow
+Extract that artifact. Compare the SHA-256 of `tuna-dev-setup.zip` to its line
+in the adjacent `SHA256SUMS`, using the [commands above](#verify-the-download)
+with `tuna-dev-setup.zip` as the filename. If it matches, extract that ZIP and follow
 `INSTALL.txt` for your platform. The development installer uses a private
 directory named after the first ten digits of the commit. Its scripts work
 without the GitHub CLI or Python. The longer example below is an optional

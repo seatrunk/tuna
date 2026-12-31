@@ -20,7 +20,12 @@ set "TUNA_BUNDLE=%~dp0"
   "function Confirm-Binary([string] $file) {" ^
   "  if (![IO.File]::Exists($file)) { throw ('Missing file. Extract the entire ZIP first. ' + $file) };" ^
   "  if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { throw ('Unexpected link at ' + $file) };" ^
-  "  if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) { throw ('SHA-256 mismatch at ' + $file) }" ^
+  "  $sha = [Security.Cryptography.SHA256]::Create();" ^
+  "  try {" ^
+  "    $stream = [IO.File]::OpenRead($file);" ^
+  "    try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') } finally { $stream.Dispose() }" ^
+  "  } finally { $sha.Dispose() };" ^
+  "  if ($actual -ne $expected) { throw ('SHA-256 mismatch at ' + $file) }" ^
   "};" ^
   "Confirm-Binary $src;" ^
   "if ([IO.File]::Exists($dst) -or [IO.Directory]::Exists($dst)) {" ^
@@ -31,7 +36,7 @@ set "TUNA_BUNDLE=%~dp0"
   "  [IO.File]::Copy($src,$tmp);" ^
   "  try { Confirm-Binary $tmp; [IO.File]::Move($tmp,$dst) } catch { [IO.File]::Delete($tmp); throw }" ^
   "};" ^
-  "Write-Host ('Tuna @VERSION@ (@SHORT@) ready at ' + $dst);" ^
+  "Write-Host ('Tuna @VERSION@ (@SHORT@) installed at ' + $dst);" ^
   "Write-Host ('Add this folder to your user Path for new terminals: ' + $dir);" ^
   "Write-Host 'See INSTALL.txt for the PowerShell command to use now.'"
 set "result=%ERRORLEVEL%"

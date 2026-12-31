@@ -13,7 +13,10 @@ base=$(CDPATH='' cd -P "${here%/*}" && pwd -P)
 case "$(uname -s)/$(uname -m)" in
     Linux/x86_64|Linux/amd64) target=linux-amd64; expected=@LINUX_AMD64@ ;;
     Linux/aarch64|Linux/arm64) target=linux-arm64; expected=@LINUX_ARM64@ ;;
-    Darwin/x86_64|Darwin/arm64) target=darwin-universal; expected=@DARWIN_UNIVERSAL@ ;;
+    Darwin/x86_64|Darwin/arm64)
+        mac_version=$(sw_vers -productVersion)
+        [ "${mac_version%%.*}" -ge 13 ] || fail 'Tuna requires macOS 13 or later.'
+        target=darwin-universal; expected=@DARWIN_UNIVERSAL@ ;;
     *) fail 'Supported hosts are Linux x86-64/ARM64 and macOS 13+ Intel/Apple Silicon.' ;;
 esac
 src="$base/bin/$target/tuna"
@@ -49,9 +52,9 @@ else
     digest "$stage/tuna" || fail 'Could not verify the installed copy.'
     chmod 0755 "$stage/tuna"
     # Same filesystem, no replacement if another installer wins the race.
-    ln "$stage/tuna" "$dest/" || fail "Could not create $out without replacing a file."
+    ln "$stage/tuna" "$dest/" || fail "Cannot create $out. Check for an existing file or choose a local disk with hard links."
 fi
-printf 'Tuna @VERSION@ (@SHORT@) ready at %s\n' "$out"
+printf 'Tuna @VERSION@ (@SHORT@) installed at %s\n' "$out"
 if [ "$(command -v tuna || :)" = "$out" ]; then
     printf '%s\n' 'Try: tuna version'
 else

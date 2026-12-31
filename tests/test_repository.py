@@ -458,6 +458,9 @@ class Documentation(unittest.TestCase):
                      "install.cmd", "INSTALL.txt", "tuna version", "tuna validate --root . --slug demo"):
             self.assertIn(item, install)
             self.assertIn(item, guide)
+        for filename in ("packaging/setup/INSTALL.txt", "docs/installation.md"):
+            for term in ("Open Anyway", "SmartScreen", "hard link", "support.apple.com/en-us/102445"):
+                self.assertIn(term, read(filename))
         legacy = guide.split("## Install v1.3.0 on Linux x86-64", 1)[1]
         downloads = set(re.findall(r"tuna-\$\{TAG\}-([a-zA-Z0-9._-]+)", legacy))
         self.assertIn("linux-amd64", downloads)

@@ -93,7 +93,9 @@ def exercise(work):
     invoke(launch, bundle, env)
     require(out.read_bytes() == original and os.access(out, os.X_OK), "Incorrect installation")
     identity = out.stat()
-    invoke(launch, bundle, env)
+    repeat = (["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+               r"& .\install.cmd --no-pause; exit $LASTEXITCODE"] if WINDOWS else launch)
+    invoke(repeat, bundle, env)
     require(os.path.samestat(identity, out.stat()), "Reinstall replaced a working file")
     require(list(normal.iterdir()) == [out], "Unexpected installation files")
     instructions = (bundle / "INSTALL.txt").read_text(encoding="ascii")
@@ -102,11 +104,17 @@ def exercise(work):
     smoke(out, PLATFORM, VERSION, COMMIT)
 
     # Check the documented PATH and both commands against the shipped example.
-    env["PATH"] = str(normal) + os.pathsep + env["PATH"]
+    # Match the instructions to fixed templates. Never execute text from the ZIP as a command.
+    dev = f"dev-{COMMIT[:10]}" if VERSION == "dev" else None
     if WINDOWS:
-        check = [os.environ["COMSPEC"], "/d", "/c", "tuna", "version"]
+        folder = r"Programs\Tuna" + ("\\" + dev if dev else "") + r"\bin"
+        path_line = f'$env:Path = "$env:LOCALAPPDATA\\{folder};$env:Path"'
+        check = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", path_line + "; tuna version"]
     else:
-        check = ["tuna", "version"]
+        folder = f".local/share/tuna/{dev}/bin" if dev else ".local/bin"
+        path_line = f'export PATH="$HOME/{folder}:$PATH"'
+        check = ["sh", "-c", path_line + " && tuna version"]
+    require(path_line in instructions, "Missing activation command")
     version = json.loads(invoke(check, bundle, env))
     require(version["data"] == {"commit": COMMIT, "platform": PLATFORM, "version": VERSION}, "Wrong PATH")
     for action in ("validate", "next"):

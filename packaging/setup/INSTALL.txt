@@ -5,7 +5,8 @@ Extract the whole ZIP to a new folder. The installer works offline and
 copies one executable for your account. No administrator access needed.
 It verifies the selected executable's SHA-256, keeps existing files and
 leaves your PATH and shell settings alone. Verify the downloaded ZIP
-against the release SHA256SUMS before running either installer.
+against the separate SHA256SUMS supplied with the release or candidate.
+The manifest inside the ZIP covers the individual extracted files.
 
 WINDOWS x64 or ARM64
   Double-click install.cmd. It uses Windows PowerShell.
@@ -25,9 +26,17 @@ LINUX x86-64 or ARM64 and macOS 13+ Intel or Apple Silicon
     export PATH="$HOME/@UNIX_DIR@:$PATH"
     tuna version
 
-  Use sha256sum or shasum for verification. If the folder is missing from
-  your usual PATH, add the export line once to ~/.zshrc or ~/.bashrc.
+  Use a local disk with hard links and sha256sum or shasum. If the folder
+  is missing from PATH, add the export line once to ~/.zshrc or ~/.bashrc.
   Check the selected copy with command -v tuna.
+
+FIRST LAUNCH
+  Windows may display a SmartScreen warning. This package has no Authenticode
+  signature. macOS may ask for approval because Tuna is not notarized. If
+  the only issue is the developer identity and you trust the verified file,
+  review the specific prompt in System Settings > Privacy & Security. Apple
+  describes the per-app Open Anyway option at https://support.apple.com/en-us/102445
+  Stop on a damage or malware warning. Keep system protections enabled.
 
 FIRST PLAN
   From this folder, try a read-only check on the included example.
