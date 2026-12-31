@@ -77,41 +77,30 @@ SPEC.md + tasks.json
 
 ### 1. Install
 
-To try C17 from source, use CMake 3.21 or newer, Ninja, Git and a C17 compiler.
-Start a separate Bash session in a fresh directory for this Quickstart.
-The install commands enable `set -eu`, so a failed command can close that
-session. The path change lasts for that session only.
+For **v2.0.0**, download **`tuna-v2.0.0-setup.zip`** from
+[Releases](https://github.com/seatrunk/tuna/releases) once published.
+One ZIP covers all six platforms. No compiler, package manager or administrator
+access is needed. The current [development build](docs/installation.md#download-a-candidate)
+has a separate `tuna-dev-setup.zip` inside the `tuna-dev` artifact.
 
-```bash
-set -eu
-git clone --branch development --single-branch https://github.com/seatrunk/tuna.git
-cd tuna
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-  -DTUNA_COMMIT="$(git rev-parse HEAD)"
-cmake --build build --target tuna
-export PATH="$PWD/build:$PATH"
-tuna version
-```
+[Verify the ZIP](docs/installation.md#verify-the-download), extract it and open
+the folder with `INSTALL.txt`.
 
-Check that the reported commit matches the revision you intended to use. For
-prebuilt C17 binaries see [install a candidate](docs/installation.md#download-a-candidate).
-The [migration guide](docs/migration.md) covers existing plans and rollback.
+| System | Install | Use it now |
+| --- | --- | --- |
+| Windows x64 or ARM64 | Double-click `install.cmd` | Paste the two PowerShell lines in `INSTALL.txt`. |
+| Linux x86-64 or ARM64 | Run `sh install.sh` | Paste the PATH and version lines in `INSTALL.txt`. |
+| macOS 13+ Intel or Apple Silicon | Run `sh install.sh` | Paste the same two lines as Linux. |
 
-For the published **v1.3.0** Linux x86-64 binary, run this alternative in a
-separate shell and an empty directory with GNU coreutils.
+The installer selects your native executable and checks its SHA-256 offline.
+It leaves other versions, plans and shell settings alone. Run `tuna version`
+to confirm the selected copy. To check the included plan, run
+`tuna validate --root . --slug demo` in the extracted folder.
 
-```bash
-set -eu
-TAG=v1.3.0
-BASE="https://github.com/seatrunk/tuna/releases/download/${TAG}"
-curl -fsSLO "${BASE}/tuna-${TAG}-linux-amd64"
-curl -fsSLO "${BASE}/SHA256SUMS"
-sha256sum --ignore-missing -c SHA256SUMS
-mkdir bin
-install -m 0755 "tuna-${TAG}-linux-amd64" bin/tuna
-export PATH="$PWD/bin:$PATH"
-tuna version
-```
+See [portable use, PATH and removal](docs/installation.md#use-tuna),
+[building from source](docs/installation.md#try-the-development-branch),
+[the v1.3.0 Linux download](docs/installation.md#install-v130-on-linux-x86-64)
+and [upgrading safely](docs/migration.md).
 
 The example below works with both versions. Start in an empty working directory
 with `TUNA_ROOT` unset. You can also copy the [example files](examples/demo)

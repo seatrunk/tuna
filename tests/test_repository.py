@@ -175,7 +175,7 @@ class Workflows(unittest.TestCase):
         tags = ast.literal_eval(mapping(events["push"])["tags"])
         self.assertEqual(["v[0-9]+.[0-9]+.[0-9]+"], tags)
         self.assertEqual("./.github/workflows/ci.yml", jobs["suite"]["uses"])
-        self.assertTrue({"prepare", "suite", "assemble"} <= dependencies(jobs["publish"]))
+        self.assertTrue({"prepare", "suite", "assemble", "install"} <= dependencies(jobs["publish"]))
         self.assertIn("prepare", dependencies(jobs["build"]))
         self.assertIn("build", dependencies(jobs["macos-smoke"]))
         self.assertTrue({"build", "macos-smoke"} <= dependencies(jobs["assemble"]))
@@ -190,13 +190,21 @@ class Workflows(unittest.TestCase):
         self.assertIn("packaging/distribution.py build", jobs["build"]["steps"])
         self.assertIn("tests/distribution.py", jobs["macos-smoke"]["steps"])
         self.assertIn("packaging/distribution.py assemble", jobs["assemble"]["steps"])
+        self.assertIn("packaging/installer.py", prepare)
+        self.assertIn("assemble", dependencies(jobs["install"]))
+        self.assertIn("tests/install.py", jobs["install"]["steps"])
+        self.assertIn("needs.assemble.outputs.checksums", jobs["install"]["steps"])
+        for os_name in ("windows", "linux", "darwin"):
+            for cpu in ("amd64", "arm64"):
+                self.assertIn(f"platform: {os_name}/{cpu}", jobs["install"]["strategy"])
         publish = jobs["publish"]
         condition = " ".join(publish["if"].split()).removeprefix(">- ")
         guards = {"github.event_name == 'push'", "github.ref_type == 'tag'",
                   "github.repository == 'seatrunk/tuna'", "github.event.created == true",
                   "github.event.deleted == false", "github.event.forced == false",
                   "needs.prepare.outputs.version == github.ref_name",
-                  "needs.suite.result == 'success'", "needs.assemble.result == 'success'"}
+                  "needs.suite.result == 'success'", "needs.assemble.result == 'success'",
+                  "needs.install.result == 'success'"}
         self.assertLessEqual(guards, {term.strip() for term in condition.split("&&")})
         self.assertNotRegex(condition, r"\|\||\balways\s*\(")
         steps = publish["steps"]
@@ -205,6 +213,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("needs.assemble.outputs.checksums", steps)
         self.assertIn("needs.prepare.outputs.notes", steps)
         self.assertIn("tuna.sigstore.json", steps)
+        self.assertIn("tuna-$GITHUB_REF_NAME-setup.zip", steps)
         self.assertIn("--verify-tag", steps)
         order = ["sha256sum --strict --check SHA256SUMS", "uses: actions/attest-build-provenance@",
                  "gh release create"]
@@ -443,14 +452,20 @@ class Documentation(unittest.TestCase):
         for phrase in ("Until the next release", "after `v1.2.0`"):
             self.assertNotIn(phrase, readme)
         install = match(r"^## Quickstart[^\n]*\n([\s\S]*?)(?=^### 2\.)", readme)
-        downloads = set(re.findall(r"tuna-\$\{TAG\}-([a-zA-Z0-9._-]+)", install))
+        guide = read("docs/installation.md")
+        version = match(r"^project\(tuna VERSION (\d+\.\d+\.\d+) LANGUAGES C\)$", read("CMakeLists.txt"))
+        for item in (f"tuna-v{version}-setup.zip", "tuna-dev-setup.zip", "sh install.sh",
+                     "install.cmd", "INSTALL.txt", "tuna version", "tuna validate --root . --slug demo"):
+            self.assertIn(item, install)
+            self.assertIn(item, guide)
+        legacy = guide.split("## Install v1.3.0 on Linux x86-64", 1)[1]
+        downloads = set(re.findall(r"tuna-\$\{TAG\}-([a-zA-Z0-9._-]+)", legacy))
         self.assertIn("linux-amd64", downloads)
         self.assertLessEqual(downloads, ARTIFACTS)
-        self.assertIn("sha256sum --ignore-missing -c SHA256SUMS", install)
-        self.assertIn("git clone --branch development --single-branch", install)
-        self.assertIn('-DTUNA_COMMIT="$(git rev-parse HEAD)"', install)
-        guide = read("docs/installation.md")
-        self.assertEqual(ARTIFACTS, set(re.findall(r"`tuna-dev-([a-z0-9.-]+)`", guide)))
+        self.assertIn("sha256sum --ignore-missing -c SHA256SUMS", legacy)
+        self.assertIn("git clone --branch development --single-branch", guide)
+        self.assertIn('-DTUNA_COMMIT="$(git rev-parse HEAD)"', guide)
+        self.assertEqual(ARTIFACTS | {"setup.zip"}, set(re.findall(r"`tuna-dev-([a-z0-9.-]+)`", guide)))
         self.assertIn("sha256sum --strict --check SHA256SUMS", guide)
 
     def test_canonical_schema(self):

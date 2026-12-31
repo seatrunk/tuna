@@ -22,6 +22,7 @@ The latest published version is `v1.3.0`.
 
 ### Added
 
+- One offline setup ZIP for Windows, Linux and macOS. It selects and verifies the native binary, preserves existing installations and includes an example plan.
 - Native macOS and Windows arm64 support.
 - Five candidate binaries with a checksum manifest, build records, an SPDX 2.3 inventory and repeat builds on each runner.
 - Installation instructions in `docs/installation.md` and runnable examples in `docs/examples.md`.

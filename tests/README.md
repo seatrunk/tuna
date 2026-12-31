@@ -59,3 +59,12 @@ For a differential run, pass an existing earlier executable to `python3 tests/co
 The repository checks read the project's block-style workflow conventions. They are static policy checks. They do not interpret arbitrary YAML, shell scripts or GitHub expressions. Vendor verification is offline against reviewed pins. An upstream change requires updating the provenance table, the local hashes and the independent pins together.
 
 The fault sweep covers calls reached by its fixtures. Process termination and short writes cannot prove power-loss durability or filesystem behavior on every mount. The recovery tests check the visible snapshot even when the process lost its reply after committing. Platform-specific cases run only on matching hosts. Release signing, remote publication and attestation verification require separate release evidence.
+
+## Offline installer
+
+The release workflow runs `tests/install.py` against the assembled artifact
+on Linux, macOS and Windows for both processor architectures. It checks the
+manifest, program identity, example, second install, custom directory and
+refusal to overwrite existing files or install damaged bytes. It runs in a
+temporary user directory. The installed files never enter the runner's
+normal PATH or profile.

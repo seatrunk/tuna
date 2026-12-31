@@ -5,6 +5,95 @@ The C17 candidate targets `v2.0.0`. Keep both executables in separate
 directories and select one by its full path while checking an upgrade.
 The CLI needs no service, language runtime installation or network access.
 
+## Install from one ZIP
+
+The easiest option for the upcoming release is **`tuna-v2.0.0-setup.zip`**.
+It will appear under [Releases](https://github.com/seatrunk/tuna/releases)
+when published. Look for the setup ZIP in Assets, not the source archive.
+For a [development candidate](#download-a-candidate), the equivalent is
+`tuna-dev-setup.zip`. All files needed for installation are inside the ZIP.
+Tuna itself uses no installer service, network or runtime downloads.
+
+### Verify the download
+
+Download the version's `SHA256SUMS` from the same GitHub release. Compare
+the entire 64-character hash displayed by the command for your system with
+the line ending in `tuna-v2.0.0-setup.zip`. If they differ, stop. The checksum
+detects a damaged or mismatched download. The [distribution guide](../packaging/README.md)
+explains release provenance and the platform signing limits.
+
+| System | In the download folder |
+| --- | --- |
+| Windows PowerShell | `Get-FileHash -Algorithm SHA256 -LiteralPath .\tuna-v2.0.0-setup.zip` |
+| macOS | `shasum -a 256 tuna-v2.0.0-setup.zip` |
+| Linux | `sha256sum tuna-v2.0.0-setup.zip` |
+
+### Windows
+
+1. Choose **Extract All**. Open the extracted folder containing `INSTALL.txt`.
+2. Double-click `install.cmd`. Windows PowerShell verifies and copies `tuna.exe`
+   for your account. From a terminal, `.\install.cmd --no-pause` skips the prompt.
+3. For the published version, run the following in PowerShell. A candidate has
+   its own directory, so copy the matching lines from its `INSTALL.txt` instead.
+
+```powershell
+$env:Path = "$env:LOCALAPPDATA\Programs\Tuna\bin;$env:Path"
+tuna version
+```
+
+For future sessions, open **Edit environment variables for your account**.
+Select **Path → Edit → New**, paste the directory printed by the installer
+and open a new terminal. Use `Get-Command tuna` to see which copy is active.
+
+### Linux and macOS
+
+Open a terminal in the directory containing `INSTALL.txt`. Use a normal user
+account. On Linux the installer needs `sha256sum` or `shasum`. macOS requires
+version 13 or later. These commands are for the published version. For a
+candidate, use the directory shown in its `INSTALL.txt`.
+
+```sh
+sh install.sh
+export PATH="$HOME/.local/bin:$PATH"
+tuna version
+```
+
+Use `command -v tuna` to check the selected copy. If your usual PATH lacks
+this directory, add the export line once to your shell configuration, such
+as `~/.zshrc` or `~/.bashrc`, then open a new terminal.
+
+### Use Tuna
+
+Look for `v2.0.0` in the version output after installing the stable release.
+Candidates report `dev` and a commit. From the extracted folder, try these
+read-only commands against the included example.
+
+```sh
+tuna validate --root . --slug demo
+tuna next --root . --slug demo
+```
+
+**Portable use.** Pick the executable under `bin/` in the extracted directory.
+On Windows use `.\bin\windows-amd64\tuna.exe version` on x64, or substitute
+`windows-arm64` on ARM64. On Unix select `linux-amd64`, `linux-arm64` or
+`darwin-universal`. If needed, use `chmod +x bin/darwin-universal/tuna`
+with the appropriate directory, then run `./bin/darwin-universal/tuna version`.
+If the OS or your organization blocks an installer or binary, check its
+source and the applicable software approval policy. Do not disable protections.
+
+**Existing copy.** Repeating setup with the same binary is safe. If the file
+already there differs, the installer stops. To try the new build alongside
+another, select a fresh, private folder on a local disk. For example, run
+`TUNA_INSTALL_DIR="$HOME/tuna-v2/bin" sh install.sh` on Unix. In PowerShell,
+set `$env:TUNA_INSTALL_DIR = "$HOME\tuna-v2\bin"` in a new terminal, then run
+`.\install.cmd --no-pause`. Use the selected directory in the PATH examples.
+If another Tuna still appears first, use the full path and check your PATH
+ordering before [migrating a plan](migration.md).
+
+**Removal.** Remove only the installed `tuna` or `tuna.exe` and any PATH entry
+you added for it. No registry entry, service, shell profile or plan is changed
+by setup. Leave existing `tasks.json` and `tasks.lock` files alone.
+
 ## Select a binary
 
 | Host | C17 file in the `tuna-dev` artifact | v1.3.0 asset |
@@ -15,8 +104,8 @@ The CLI needs no service, language runtime installation or network access.
 | Windows ARM64 | `tuna-dev-windows-arm64.exe` | No native asset |
 | macOS 13+ on Intel or Apple Silicon | `tuna-dev-darwin-universal` | No asset |
 
-Use the [Quickstart](../README.md#quickstart-60-seconds) for the published
-Linux build. Match other stable assets to the release's `SHA256SUMS`.
+The table lists the stand-alone executables for scripted installs.
+Use the [v1.3.0 instructions](#install-v130-on-linux-x86-64) for the published Linux build. Match other stable assets to the release's `SHA256SUMS`.
 The [distribution guide](../packaging/README.md) lists runtime and signing details.
 
 ## Download a candidate
@@ -26,6 +115,13 @@ Choose a reviewed full commit on `development`. Open the
 and confirm that CI, Release and Performance succeeded for that commit.
 Use the **Release** run ID. Its assembled artifact is named `tuna-dev`.
 The individual build jobs produce intermediate artifacts.
+
+Download the assembled `tuna-dev` artifact using a signed-in GitHub account.
+After verifying it, extract the inner `tuna-dev-setup.zip` and follow
+`INSTALL.txt` for your platform. The development installer uses a private
+directory named after the first ten digits of the commit. Its scripts work
+without the GitHub CLI or Python. The longer example below is an optional
+audit of the workflow, archive and stand-alone executable.
 
 The example below uses Bash, an authenticated GitHub CLI with read access to
 Actions, GNU coreutils, unzip and Python 3 on Linux x86-64. Start in an empty
@@ -108,3 +204,41 @@ cmake --install build --prefix "$PWD/build/stage"
 
 Local compilers and runtime libraries can produce different bytes from the
 packaged builds. Review the [migration checks](migration.md) before a first write.
+
+## Try the development branch
+
+To try C17 from source, use CMake 3.21 or newer, Ninja, Git and a C17 compiler.
+Start a separate Bash session in a fresh directory for this example.
+The install commands enable `set -eu`, so a failed command can close that
+session. The path change lasts for that session only.
+
+```bash
+set -eu
+git clone --branch development --single-branch https://github.com/seatrunk/tuna.git
+cd tuna
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+  -DTUNA_COMMIT="$(git rev-parse HEAD)"
+cmake --build build --target tuna
+export PATH="$PWD/build:$PATH"
+tuna version
+```
+
+Check the reported commit before trying [the demo](../README.md#quickstart-60-seconds).
+
+## Install v1.3.0 on Linux x86-64
+
+For the published **v1.3.0** Linux x86-64 binary, run this alternative in a
+separate shell and an empty directory with GNU coreutils.
+
+```bash
+set -eu
+TAG=v1.3.0
+BASE="https://github.com/seatrunk/tuna/releases/download/${TAG}"
+curl -fsSLO "${BASE}/tuna-${TAG}-linux-amd64"
+curl -fsSLO "${BASE}/SHA256SUMS"
+sha256sum --ignore-missing -c SHA256SUMS
+mkdir bin
+install -m 0755 "tuna-${TAG}-linux-amd64" bin/tuna
+export PATH="$PWD/bin:$PATH"
+tuna version
+```

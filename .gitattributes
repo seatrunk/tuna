@@ -16,3 +16,6 @@ SHA256SUMS text eol=lf
 CMakeLists.txt text eol=lf
 .github/workflows/*.yml text eol=lf
 .github/scripts/* text eol=lf
+
+# Setup templates are transformed into native line endings when packaged.
+packaging/setup/* text eol=lf

@@ -1,0 +1,52 @@
+Tuna @VERSION@   |   @COMMIT@
+========================================
+@NOTICE@
+Extract the whole ZIP to a new folder. The installer works offline and
+copies one executable for your account. No administrator access needed.
+It verifies the selected executable's SHA-256, keeps existing files and
+leaves your PATH and shell settings alone. Verify the downloaded ZIP
+against the release SHA256SUMS before running either installer.
+
+WINDOWS x64 or ARM64
+  Double-click install.cmd. It uses Windows PowerShell.
+  Open PowerShell and paste these two lines to use Tuna now.
+
+    $env:Path = "$env:LOCALAPPDATA\@WINDOWS_DIR@;$env:Path"
+    tuna version
+
+  For future terminals, open "Edit environment variables for your account".
+  Add the folder printed by the installer to your user Path, then open a
+  new terminal. Use Get-Command tuna to check which copy runs.
+
+LINUX x86-64 or ARM64 and macOS 13+ Intel or Apple Silicon
+  Open a terminal in the folder containing this file.
+
+    sh install.sh
+    export PATH="$HOME/@UNIX_DIR@:$PATH"
+    tuna version
+
+  Use sha256sum or shasum for verification. If the folder is missing from
+  your usual PATH, add the export line once to ~/.zshrc or ~/.bashrc.
+  Check the selected copy with command -v tuna.
+
+FIRST PLAN
+  From this folder, try a read-only check on the included example.
+
+    tuna validate --root . --slug demo
+    tuna next --root . --slug demo
+
+PORTABLE USE, UPGRADES AND REMOVAL
+  The program also runs directly from bin/<platform>/ as tuna or tuna.exe.
+  On Unix, use chmod +x on the selected file if needed. If a security policy
+  blocks execution, follow your organization's software approval process.
+  No separate runtime is needed by Tuna.
+
+  To keep two versions, set TUNA_INSTALL_DIR to a different absolute folder
+  before installation. Use that folder instead of the default in PATH.
+  Check a copy of your plan before switching versions. Remove just the
+  installed executable and any PATH entry you added to uninstall.
+  Keep your plans, locks, licenses and this archive.
+
+Source and migration notes
+  https://github.com/seatrunk/tuna/tree/@COMMIT@
+  https://github.com/seatrunk/tuna/blob/@COMMIT@/docs/migration.md

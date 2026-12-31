@@ -34,6 +34,28 @@ On macOS use `shasum -a 256 -c SHA256SUMS`. On Windows use
 manifest. Set the executable bit on the selected Unix file after extraction if
 needed. The build record identifies the exact revision and tool versions.
 
+## Offline setup
+
+The assembled artifact also contains `tuna-dev-setup.zip`. A tag such as
+`v2.0.0` produces `tuna-v2.0.0-setup.zip` with the same layout. The outer
+manifest covers this ZIP and the individual assets. Inside it, `SHA256SUMS`
+covers the installers, instructions, sample, notices, build records and
+native executables with their ready-to-use names. The ZIP is assembled
+twice and compared byte for byte.
+
+Both installers verify the selected binary against a digest embedded at
+assembly and verify the staged copy before placing it in the chosen user
+directory. Unix requires a local directory with hard link support. Windows
+uses Windows PowerShell and a move within one directory. The scripts do not
+replace a different file or change PATH. Development destinations include
+the short revision to keep them separate from a stable installation.
+
+Six native jobs download the final artifact, check its manifest and layout,
+install into a temporary home, run all commands, verify PATH and the example,
+and exercise repeat installs, damaged inputs and existing files. Publication
+requires all six jobs. A tagged release's notes start with the link to the
+setup ZIP. The release attestation covers it as well as the raw binaries.
+
 ## Publication boundary
 
 A push to `development` runs CI separately. Check CI, Release and Performance
