@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 
+#include "check_private.h"
 #include "plan_private.h"
 #include "tuna/validate.h"
 
@@ -142,6 +143,53 @@ static bool active(tuna_status status) {
     return status == TUNA_RUNNING || status == TUNA_IN_REVIEW;
 }
 
+static tuna_result invalid_field(tuna_plan *plan, const tuna_task *task, const char *reason, const char **error) {
+    tuna_slice parts[] = {TUNA_SLICE("task "), {0}, TUNA_SLICE(": "), tuna_slice_text(reason), TUNA_SLICE("\0")};
+    tuna_slice message;
+    if (tuna_quote(plan->arena, task->id, &parts[1]) != TUNA_OK ||
+        tuna_join(plan->arena, parts, sizeof(parts) / sizeof(*parts), &message) != TUNA_OK) {
+        return TUNA_ERROR_MEMORY;
+    }
+    *error = message.ptr;
+    return TUNA_ERROR_INPUT;
+}
+
+/* Validate the inputs to this start before the tolerant list accessors can
+ * turn malformed fields into empty lists. Scan each relevant path once,
+ * including active scopes when the candidate's own list is empty. */
+static tuna_result check_start_inputs(tuna_plan *plan, const tuna_task *task, const char **error) {
+    tuna_field dependencies = tuna_task_field(task, TUNA_FIELD_DEPENDS_ON);
+    uint32_t i;
+    if (dependencies.present && !dependencies.valid) {
+        return invalid_field(plan, task, "depends_on must be an array of strings or null", error);
+    }
+    for (i = 0; i < plan->count; i++) {
+        const tuna_task *row = &plan->tasks[i];
+        tuna_field field;
+        tuna_list paths;
+        uint32_t j;
+        if (row != task && !active(row->status)) {
+            continue;
+        }
+        field = tuna_task_field(row, TUNA_FIELD_FILES_SCOPE);
+        if (!field.is_array) {
+            return invalid_field(plan, row, "files_scope must be an array", error);
+        }
+        paths = tuna_task_entries(row, TUNA_FIELD_FILES_SCOPE);
+        /* [] is unambiguous for collision checks, even though validate
+         * requires a nonempty scope. */
+        if (paths.count != 0 && !field.valid) {
+            return invalid_field(plan, row, "files_scope entries must be strings", error);
+        }
+        for (j = 0; j < paths.count; j++) {
+            if (tuna_classify_path(paths.items[j]) == TUNA_PATH_INVALID) {
+                return invalid_field(plan, row, "files_scope contains an invalid path", error);
+            }
+        }
+    }
+    return TUNA_OK;
+}
+
 static tuna_result check_scopes(tuna_plan *plan, const tuna_task *task, tuna_errors *errors) {
     uint32_t i;
     if (tuna_task_list(task, TUNA_FIELD_FILES_SCOPE).count == 0) {
@@ -274,10 +322,18 @@ static void reopen_task(tuna_task *task, const tuna_request *request, replacemen
 static tuna_result apply_change(tuna_plan *plan, const tuna_request *request, tuna_task *task,
                                 tuna_change *change, const char **error) {
     replacements *values;
-    int64_t attempts = tuna_task_attempts(task);
-    int64_t limit = tuna_task_max_attempts(task, plan);
+    int64_t attempts = 0;
+    int64_t limit = 0;
     int64_t extra = 0;
     bool escalate = false;
+    if (request->action == TUNA_FAIL || request->action == TUNA_REOPEN) {
+        tuna_field field = tuna_task_field(task, TUNA_FIELD_ATTEMPTS);
+        if (field.present && !field.valid) {
+            return invalid_field(plan, task, "attempts must be a nonnegative 64-bit integer", error);
+        }
+        attempts = tuna_task_attempts(task);
+        limit = tuna_task_max_attempts(task, plan);
+    }
     if (request->action == TUNA_FAIL && attempts == INT64_MAX) {
         *error = "attempts exceeds integer range";
         return TUNA_ERROR_INPUT;
@@ -359,6 +415,10 @@ static tuna_result apply_request(tuna_plan *plan, const tuna_request *request, t
         return TUNA_OK;
     }
     if (request->action == TUNA_START) {
+        result = check_start_inputs(plan, task, error);
+        if (result != TUNA_OK) {
+            return result;
+        }
         result = check_dependencies(plan, task, errors);
         if (result != TUNA_OK || errors->count != initial_count) {
             return result;

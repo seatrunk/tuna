@@ -17,13 +17,14 @@ On Windows use a Visual Studio developer shell, `python` and paths ending in `.e
 | Driver | Input and coverage |
 | --- | --- |
 | `tests/contract.py build/tuna` | Public CLI, options, spec header, field validation, error order, queries, every state transition, canonical files, opaque metadata, exit codes and version output. |
+| `tests/transitions.py build/tuna` | Malformed claim inputs and attempt counters, with byte-for-byte checks of the original file on refusal. |
 | `tests/stress.py build/tuna_test` | Real process contention, serial snapshots, lock timeout and recovery, Windows file sharing, large graphs and small randomized graphs checked against an independent exhaustive implementation. |
 | `tests/faults.py build/tuna_test` | Every allocation observed on representative paths, file and output failures, interrupted writes, crashes before and after replacement, subsequent readers and writers, and a real closed pipe. POSIX also exercises a file size limit. |
 | `tests/releasecheck.py build/releasecheck` | CLI errors, tags, dates, changelog structure and exact release notes, including fenced content and output failures. |
 | `tests/test_repository.py [--binary build/tuna]` | Source, vendor integrity, workflow policy and README contracts. Passing the binary replays the six documented commands in a temporary directory and compares complete envelopes after normalizing `started_at`. |
 | `tests/distribution.py DIRECTORY TARGET` | Release workflow checks the packaged executable against the two build digests and native file format. On a matching host the driver checks exact version output and a full task lifecycle. It needs the package's `build.json`, `TUNA_VERSION` and `GITHUB_SHA`. The `--inspect-only` option skips execution. |
 
-CTest registers the first four suites. Repository and distribution checks are standalone. The distribution targets are `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`, `darwin/amd64` and `darwin/arm64`. Both macOS targets use the same universal executable.
+CTest registers the first five suites. Repository and distribution checks are standalone. The distribution targets are `linux/amd64`, `linux/arm64`, `windows/amd64`, `windows/arm64`, `darwin/amd64` and `darwin/arm64`. Both macOS targets use the same universal executable.
 
 The instrumented executable is test-only. `TUNA_STATS=1` reports arena and fault counts and [timings](../bench/timings.md). `TUNA_FAIL=point:N` and `TUNA_CRASH=point:N` inject an error or immediate exit at the Nth call. `TUNA_HOLD_MS` delays a lock owner. Run fault experiments in disposable directories. `TUNA_STRESS_ROUNDS` controls start races with 20 contenders per round, defaulting to 20 rounds. The reader test uses 144 processes in bounded batches to keep sanitizer memory predictable.
 
@@ -41,7 +42,7 @@ For address, undefined behavior and implicit integer conversion checks on Linux 
 | Workflow lint and compiler checks | Full action commit pins, checkout credentials, explicit permissions, CI reuse, tag-only publication, provenance and native C17 build configuration. The former language-specific comment restriction was retired. |
 | Performance fixtures | `bench/bench.py` records Linux measurements separately. Runtime comparisons use controlled builds and an optional external reference. No speedup is inferred from contract tests. |
 
-For a differential run, pass an existing earlier executable to `python3 tests/contract.py build/tuna --reference /path/to/tuna`. The driver uses separate temporary workspaces. It normalizes generated timestamps, paths and version metadata. It compares stderr presence instead of platform-specific diagnostic wording. The normal contract suite needs no reference binary.
+For a differential run, pass an existing earlier executable to `python3 tests/contract.py build/tuna --reference /path/to/tuna`. The driver uses separate temporary workspaces. It normalizes generated timestamps, paths and version metadata. It compares stderr presence instead of platform-specific diagnostic wording. For two out-of-contract cases the suite checks both outcomes explicitly. The native CLI preserves an out-of-range attempt counter by refusing the write and emits valid UTF-8 for malformed bytes in metadata. The historical comparator is v1.3.0. The normal contract suite needs no reference binary.
 
 ## Limits
 

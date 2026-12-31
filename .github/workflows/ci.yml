@@ -69,7 +69,7 @@ jobs:
         run: |
           tests=$(ctest --test-dir build -N)
           printf '%s\n' "$tests"
-          for name in contract stress faults releasecheck; do
+          for name in contract transitions stress faults releasecheck; do
             grep -Eq "Test +#[0-9]+: $name\$" <<< "$tests"
           done
       - name: Test
@@ -162,7 +162,7 @@ jobs:
         run: |
           $tests = ctest --test-dir build -N
           $tests
-          foreach ($name in 'contract', 'stress', 'faults', 'releasecheck') {
+          foreach ($name in 'contract', 'transitions', 'stress', 'faults', 'releasecheck') {
             if (-not ($tests -match "Test +#\d+: $name$")) { throw "Test $name is not registered" }
           }
       - name: Test

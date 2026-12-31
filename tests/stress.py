@@ -35,8 +35,8 @@ def parallel(items, worker):
 
 
 @contextlib.contextmanager
-def windows_handle(path, sharing):
-    """Hold an ordinary Windows file handle with explicit sharing rights."""
+def windows_handle(path, sharing, access=0x80000000, flags=0x80):
+    """Hold a Windows file or directory handle with explicit sharing rights."""
     import ctypes
     from ctypes import wintypes
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -47,7 +47,7 @@ def windows_handle(path, sharing):
     close = kernel.CloseHandle
     close.argtypes = [wintypes.HANDLE]
     close.restype = wintypes.BOOL
-    handle = create(path, 0x80000000, sharing, None, 3, 0x80, None)
+    handle = create(path, access, sharing, None, 3, flags, None)
     if handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
@@ -69,9 +69,9 @@ class Processes(contract.Case):
     def invoke(self, *args, **env):
         return contract.execute(contract.TUNA, [*args, "--tasks", self.tasks], self.dir, env)
 
-    def spawn(self, *args, **env):
+    def spawn(self, *args, cwd=None, **env):
         proc = subprocess.Popen(
-            [contract.TUNA, *args, "--tasks", self.tasks], cwd=self.dir,
+            [contract.TUNA, *args, "--tasks", self.tasks], cwd=cwd or self.dir,
             env=dict(os.environ, **env), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self.reap, proc)
@@ -253,6 +253,50 @@ class Processes(contract.Case):
         self.assertEqual("INVALID_TRANSITION", response["errors"][0]["code"])
         self.assertEqual(expected, self.read())
         self.clean_directory()
+
+    @unittest.skipUnless(os.name == "nt", "Win32 directory share modes")
+    def test_windows_parent_is_pinned(self):
+        self.write(self.tasks, plan(task("A")))
+        moved = self.dir + "-moved"
+        # Prove the directory is normally movable. Keep the child's working
+        # directory elsewhere so its current-directory handle cannot mask a bug.
+        os.rename(self.dir, moved)
+        os.rename(moved, self.dir)
+        delete = 0x00010000
+        backup_semantics = 0x02000000
+        with windows_handle(self.dir, 7, access=delete, flags=backup_semantics):
+            pass
+        writer = self.spawn("start", "A", cwd=self.base, TUNA_HOLD_MS="1500")
+        self.wait_locked(writer)
+        with self.assertRaises(OSError) as denied:
+            with windows_handle(self.dir, 7, access=delete, flags=backup_semantics):
+                pass
+        self.assertIn(denied.exception.winerror, (5, 32))
+        with self.assertRaises(OSError) as denied:
+            os.rename(self.dir, moved)
+        self.assertIn(denied.exception.winerror, (5, 32))
+        self.assertFalse(os.path.exists(moved))
+        response = self.envelope(self.finish(writer), "start")
+        self.assertEqual(plan(response["data"]), self.load())
+        with windows_handle(self.dir, 7, access=delete, flags=backup_semantics):
+            pass
+        self.clean_directory()
+
+    @unittest.skipUnless(os.name == "posix", "uses directory descriptors")
+    def test_posix_parent_swap_does_not_redirect_writer(self):
+        self.write(self.tasks, plan(task("A")))
+        writer = self.spawn("start", "A", cwd=self.base, TUNA_HOLD_MS="1000")
+        self.wait_locked(writer)
+        moved = self.dir + "-moved"
+        os.rename(self.dir, moved)
+        os.mkdir(self.dir)
+        self.write(self.tasks, plan(task("A"), marker="different directory"))
+        untouched = self.read()
+        response = self.envelope(self.finish(writer), "start")
+        self.assertEqual(untouched, self.read())
+        self.assertEqual(["tasks.json"], os.listdir(self.dir))
+        self.assertEqual(plan(response["data"]), self.load(os.path.join(moved, "tasks.json")))
+        self.assertEqual(["tasks.json", "tasks.lock"], sorted(os.listdir(moved)))
 
     @unittest.skipUnless(os.name == "nt", "Win32 share modes")
     def test_windows_open_retry_and_deadline(self):
@@ -475,6 +519,6 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit("usage: stress.py PATH_TO_TUNA_TEST")
     contract.TUNA = os.path.abspath(sys.argv.pop(1))
-    for key in ("TUNA_ROOT", "TUNA_HOLD_MS", "TUNA_FAIL", "TUNA_CRASH", "TUNA_STATS"):
+    for key in ("TUNA_ROOT", "TUNA_HOLD_MS", "TUNA_FAIL", "TUNA_CRASH", "TUNA_STATS", "TUNA_TEST_PLAN_LIMIT"):
         os.environ.pop(key, None)
     unittest.main()

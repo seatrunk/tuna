@@ -243,6 +243,7 @@ class SourceTree(unittest.TestCase):
         sources = [ROOT / "CMakeLists.txt", ROOT / "tests/CMakeLists.txt"]
         sources += list(WORKFLOWS.glob("*.y*ml")) + list((ROOT / "cmake").rglob("*.cmake"))
         sources += list((ROOT / ".github/scripts").glob("*.ps1"))
+        sources += list((ROOT / ".github/scripts").glob("*.sh"))
         for path in sources:
             self.assertNotRegex(workflow_text(read(path)), forbidden, str(path))
         for folder in (ROOT, ROOT / "cmd", ROOT / "internal", ROOT / "include", ROOT / "src", ROOT / "tests",

@@ -30,6 +30,7 @@ typedef enum tuna_fault_point {
 #include "tuna/arena.h"
 
 bool tuna_fault_triggered(tuna_fault_point point);
+size_t tuna_test_plan_limit(void);
 void tuna_fault_report(const tuna_arena_stats *stats);
 #define TUNA_FAULT(point) tuna_fault_triggered(point)
 

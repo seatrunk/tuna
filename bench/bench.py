@@ -647,6 +647,7 @@ def main():
     parser.add_argument("--max-rounds", type=int, default=200)
     parser.add_argument("--min-rounds", type=int, default=10)
     parser.add_argument("--only", help="only run plans whose name contains this text")
+    parser.add_argument("--candidate", help="also measure the verified Linux amd64 package directory")
     parser.add_argument("--growth", action="store_true",
                         help="measure validate and status at 256, 1024 and 4096 tasks against the reference")
     options = parser.parse_args()
@@ -672,6 +673,19 @@ def main():
         instrumented[name] = os.path.join(folder, "tuna_test")
         details[name] = {"build": build_info(folder)}
     baseline = next(iter(binaries))
+    if options.candidate:
+        folder = os.path.abspath(options.candidate)
+        with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
+            record = json.load(f)
+        filename = "tuna-dev-linux-amd64"
+        binary = os.path.join(folder, filename)
+        if ("package" in binaries or record["target"] != "linux-amd64" or record["filename"] != filename
+                or record["builds"] != [file_sha256(binary)] * 2
+                or record["commit"] != os.environ.get("GITHUB_SHA", record["commit"])):
+            parser.error("invalid candidate or build record")
+        binaries["package"] = binary
+        details["package"] = {"package": record, "build": {"compiler": record["toolchain"]["compiler"],
+                              "opt": record["optimization"], "lto": record["lto"]}}
     if options.reference:
         found = file_sha256(options.reference)
         if found != options.reference_sha256.lower():
@@ -741,7 +755,7 @@ def main():
                 if rss:
                     report["peak_rss"].append({"plan": plan, "command": command, "kib": rss})
                 stats = attempt(label + " arena", lambda: {
-                    n: bench.arena(workload, instrumented[n]) for n in names if n != REFERENCE})
+                    n: bench.arena(workload, instrumented[n]) for n in names if n in instrumented})
                 if stats:
                     report["arena"].append({"plan": plan, "command": command, "stats": stats})
         if not report["cells"]:

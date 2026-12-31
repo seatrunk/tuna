@@ -262,28 +262,52 @@ static void key(format *f, bool *first, tuna_slice name, bool escape_html) {
     tuna_write_raw(f->out, f->pretty ? TUNA_SLICE(": ") : TUNA_SLICE(":"));
 }
 
-/* The command envelope escapes literal line and paragraph separators, even
- * inside opaque JSON strings. The stored plan preserves their source bytes.
- * Copy all other bytes directly, including any pre-existing escapes. */
+/* Skip plain ASCII in whole words without alignment or padding assumptions. */
+static size_t ascii_prefix(const unsigned char *p, size_t length) {
+    size_t i = 0;
+    while (length - i >= sizeof(uint64_t)) {
+        uint64_t word;
+        memcpy(&word, p + i, sizeof(word));
+        if ((word & UINT64_C(0x8080808080808080)) != 0) {
+            break;
+        }
+        i += sizeof(word);
+    }
+    while (i < length && p[i] < 0x80) {
+        i++;
+    }
+    return i;
+}
+
+/* Preserve the source token, including existing escapes, on disk. In the
+ * envelope, repair each malformed byte and escape literal U+2028/U+2029.
+ * The parser has already checked delimiters and escape syntax. */
 static void raw_token(format *f, tuna_slice token) {
     size_t start = 0;
-    size_t cursor = 0;
     if (f->envelope && token.len != 0 && token.ptr[0] == '"') {
-        while (token.len - cursor >= 3 && f->out->result == TUNA_OK) {
-            const char *found = memchr(token.ptr + cursor, 0xe2, token.len - cursor - 2);
-            if (found == NULL) {
-                break;
+        const unsigned char *p = (const unsigned char *)token.ptr;
+        size_t cursor = 1;
+        while (cursor < token.len && f->out->result == TUNA_OK) {
+            uint32_t rune = 0;
+            size_t width;
+            if (p[cursor] < 0x80) {
+                cursor += ascii_prefix(p + cursor, token.len - cursor);
+                continue;
             }
-            cursor = (size_t)(found - token.ptr);
-            if ((unsigned char)found[1] == 0x80 &&
-                ((unsigned char)found[2] == 0xa8 || (unsigned char)found[2] == 0xa9)) {
-                tuna_write_raw(f->out, tuna_slice_make(token.ptr + start, cursor - start));
-                tuna_write_raw(f->out, (unsigned char)found[2] == 0xa8 ? TUNA_SLICE("\\u2028") : TUNA_SLICE("\\u2029"));
-                cursor += 3;
-                start = cursor;
-            } else {
+            width = tuna_decode_rune(p + cursor, token.len - cursor, &rune);
+            if (width != 0 && rune != 0x2028 && rune != 0x2029) {
+                cursor += width;
+                continue;
+            }
+            tuna_write_raw(f->out, tuna_slice_make(token.ptr + start, cursor - start));
+            if (width == 0) {
+                tuna_write_raw(f->out, TUNA_SLICE("\xef\xbf\xbd"));
                 cursor++;
+            } else {
+                tuna_write_raw(f->out, rune == 0x2028 ? TUNA_SLICE("\\u2028") : TUNA_SLICE("\\u2029"));
+                cursor += width;
             }
+            start = cursor;
         }
     }
     if (start < token.len) {

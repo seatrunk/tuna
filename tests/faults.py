@@ -68,6 +68,66 @@ class Instrumented(contract.Case):
 
 
 class Faults(Instrumented):
+    def test_expanded_plan_must_remain_readable(self):
+        # A compact value grows beyond two writer buffers from indentation
+        # alone. The canonical byte count includes the terminating newline.
+        nested = "leaf"
+        for _ in range(100):
+            nested = [nested]
+        initial = plan(task("A", status="running"), metadata=nested)
+        compact = json.dumps(initial, separators=(",", ":")).encode("utf-8")
+        committed = plan(task("A", status="done"), metadata=nested)
+        canonical = contract.canonical(committed)
+        self.assertLess(len(compact), 8192)
+        self.assertGreater(len(canonical), 16384)
+        self.write(self.tasks, compact)
+        before = self.snapshot()
+        args = ("record", "A", "--success")
+        for limit in (8192, len(canonical) - 1):
+            with self.subTest(limit=limit):
+                result, stats = self.measured(args, TUNA_TEST_PLAN_LIMIT=str(limit))
+                self.assertEqual((2, b""), (result.code, result.out))
+                self.assertIn(b"canonical plan exceeds input size limit", result.err)
+                self.assertEqual(before, self.snapshot())
+                self.assertEqual([], self.temporaries())
+                self.assertGreater(stats["faults"]["temp_write"], 0)
+                self.assertEqual(1, stats["faults"]["temp_close"])
+                for name in ("temp_sync", "rename", "after_rename", "stdout_write"):
+                    self.assertEqual(0, stats["faults"][name], name)
+
+        limit = str(len(canonical))
+        result, stats = self.measured(args, TUNA_TEST_PLAN_LIMIT=limit)
+        self.assertEqual((0, b""), (result.code, result.err))
+        self.assertEqual(1, stats["faults"]["rename"])
+        self.assertEqual(canonical, self.read())
+        self.assertEqual([], self.temporaries())
+        result = self.invoke(("status",), TUNA_TEST_PLAN_LIMIT=limit)
+        self.assertEqual((0, b""), (result.code, result.err))
+        self.assertEqual(committed["tasks"], json.loads(result.out)["data"]["tasks"])
+        result = self.invoke(("status",), TUNA_TEST_PLAN_LIMIT=str(len(canonical) - 1))
+        self.assertEqual((2, b""), (result.code, result.out))
+        self.assertIn(b"input exceeds size limit", result.err)
+
+    @unittest.skipUnless(os.name == "posix" and os.geteuid() == 0, "needs chown on temporary fixtures")
+    def test_foreign_owner_is_not_replaced(self):
+        self.write(self.tasks, plan(task("A")))
+        try:
+            os.chown(self.tasks, 65534, -1)
+        except PermissionError:
+            self.skipTest("cannot change the temporary file's owner")
+        try:
+            before = self.snapshot()
+            self.assertEqual(0, self.invoke(("status",)).code)
+            result = self.invoke(("start", "A"))
+            self.assertEqual((2, b""), (result.code, result.out))
+            self.assertIn(b"different user", result.err)
+            self.assertEqual(before, self.snapshot())
+            self.assertEqual(65534, os.stat(self.tasks).st_uid)
+            self.assertFalse(os.path.exists(self.lock))
+            self.assertEqual([], self.temporaries())
+        finally:
+            os.chown(self.tasks, os.geteuid(), -1)
+
     def test_timing_boundaries(self):
         self.write(self.tasks, plan(task("A", title="x" * 32768)))
         result, stats = self.measured(("status",))
@@ -347,6 +407,6 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit("usage: faults.py PATH_TO_TUNA_TEST")
     contract.TUNA = os.path.abspath(sys.argv.pop(1))
-    for key in ("TUNA_ROOT", "TUNA_HOLD_MS", "TUNA_FAIL", "TUNA_CRASH", "TUNA_STATS"):
+    for key in ("TUNA_ROOT", "TUNA_HOLD_MS", "TUNA_FAIL", "TUNA_CRASH", "TUNA_STATS", "TUNA_TEST_PLAN_LIMIT"):
         os.environ.pop(key, None)
     unittest.main()

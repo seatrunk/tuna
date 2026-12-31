@@ -21,6 +21,9 @@ Under Semantic Versioning, the versioned contract consists of the `tasks.json` s
 - `tuna version` now reports `dev` and `unknown` unless the version and commit are set at configure time.
 - `start` and `record` now refuse a `tasks.json` or `tasks.lock` that is a symbolic link or Windows reparse point.
 - `record` now exits with code `2` when `attempts` or `max_attempts` would exceed a signed 64-bit integer.
+- Malformed dependencies, scopes or attempt counters needed for a transition now stop that write with exit code `2`. Formatted replacements also have to fit the 256 MiB input limit.
+- POSIX writers require ownership of the plan and lock. Windows writers need directory listing access.
+- Responses replace invalid UTF-8 bytes in raw strings while preserving the original values on disk.
 - I/O errors after `tasks.json` has been replaced now say that the new state is already visible.
 
 ### Fixed

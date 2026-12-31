@@ -27,6 +27,7 @@ struct tuna_file {
     tuna_handle input;
     tuna_handle output;
     uint64_t size;
+    size_t output_remaining;
     uint64_t volume;
     uint64_t identity;
     uint64_t temp_volume;

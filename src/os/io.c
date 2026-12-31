@@ -7,6 +7,14 @@
 #define TUNA_LOCK_POLL_MS 10u
 #define TUNA_SCAN_BYTES ((size_t)65536)
 
+static size_t plan_limit(void) {
+#ifdef TUNA_TESTING
+    return tuna_test_plan_limit();
+#else
+    return TUNA_MAX_INPUT_BYTES;
+#endif
+}
+
 static tuna_result prepare_file(tuna_file *file, tuna_arena *arena, const char *path,
                                 bool writing, tuna_io_error *error) {
     memset(file, 0, sizeof(*file));
@@ -81,7 +89,7 @@ static tuna_result read_input(tuna_file *file, char *bytes, size_t count, size_t
 }
 
 static tuna_result read_all(tuna_file *file, tuna_arena *arena, tuna_slice *input) {
-    if (file->size > TUNA_MAX_INPUT_BYTES) {
+    if (file->size > plan_limit()) {
         return tuna_io_fail(file, "input exceeds size limit", file->path, 0);
     }
     size_t size = (size_t)file->size;
@@ -321,6 +329,12 @@ static tuna_result create_temp(tuna_file *file) {
 
 static tuna_result write_temp(void *context, const char *bytes, size_t count) {
     tuna_file *file = context;
+    /* Charge every chunk before writing it, including indentation and the
+     * final newline. A remaining budget cannot wrap on a large expansion. */
+    if (count > file->output_remaining) {
+        return tuna_io_fail(file, "canonical plan exceeds input size limit", file->path, 0);
+    }
+    file->output_remaining -= count;
     if (TUNA_FAULT(TUNA_FAULT_TEMP_WRITE)) {
         return tuna_io_fail(file, "write", file->temporary, 0);
     }
@@ -341,6 +355,7 @@ tuna_result tuna_os_store(tuna_file *file, const tuna_plan *plan, tuna_writer *w
     if (result != TUNA_OK) {
         return result;
     }
+    file->output_remaining = plan_limit();
     TUNA_BEGIN(PLAN_STREAM);
     tuna_writer_init(writer, write_temp, file);
     tuna_write_plan(writer, plan, true);

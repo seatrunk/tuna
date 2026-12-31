@@ -60,6 +60,11 @@ tuna_result tuna_native_open(tuna_file *file) {
     if (!S_ISREG(status.st_mode) || status.st_size < 0) {
         return tuna_io_fail(file, "not a regular file:", file->path, 0);
     }
+    /* A replacement inherits the writer's ownership. Check both preflight
+     * and the locked snapshot so another user's plan cannot change hands. */
+    if (file->writing && status.st_uid != geteuid()) {
+        return tuna_io_fail(file, "tasks file belongs to a different user", file->path, 0);
+    }
     file->size = (uint64_t)status.st_size;
     file->volume = (uint64_t)status.st_dev;
     file->identity = (uint64_t)status.st_ino;
@@ -165,6 +170,7 @@ bool tuna_os_utc(char stamp[TUNA_STAMP_SIZE], bool fractional) {
 static bool matches(int dir, const char *name, uint64_t volume, uint64_t identity) {
     struct stat status;
     return fstatat(dir, name, &status, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(status.st_mode) &&
+           status.st_uid == geteuid() &&
            (uint64_t)status.st_dev == volume && (uint64_t)status.st_ino == identity;
 }
 

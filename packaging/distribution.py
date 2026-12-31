@@ -248,7 +248,8 @@ def assemble(incoming, out):
         shutil.copyfile(ROOT / "packaging/licenses" / notice, out / notice)
     write_json(out / "SBOM.spdx.json", sbom(reports))
     inputs = ("CMakeLists.txt", "packaging/distribution.py", ".github/scripts/package-windows.ps1",
-              ".github/workflows/release.yml", "tests/distribution.py", "third_party/yyjson/SHA256SUMS")
+              ".github/scripts/package-linux.sh", ".github/workflows/release.yml",
+              "tests/distribution.py", "third_party/yyjson/SHA256SUMS")
     write_json(out / "PROVENANCE.json", {
         "repository": SOURCE, "revision": COMMIT, "version": VERSION, "sourceDateEpoch": EPOCH,
         "inputs": {name: sha(ROOT / name) for name in inputs}, "artifacts": reports,

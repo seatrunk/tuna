@@ -160,12 +160,19 @@ static uint64_t decimal(const char *text, uint64_t limit) {
             return 0;
         }
         uint64_t digit = (uint64_t)(*text - '0');
-        if (number > (limit - digit) / 10) {
+        if (digit > limit || number > (limit - digit) / 10) {
             return 0;
         }
         number = number * 10 + digit;
     }
     return number;
+}
+
+/* A reduced limit exercises input/output boundaries without a large fixture.
+ * The instrumented executable cannot raise the compiled-in limit. */
+size_t tuna_test_plan_limit(void) {
+    uint64_t limit = decimal(getenv("TUNA_TEST_PLAN_LIMIT"), TUNA_MAX_INPUT_BYTES);
+    return limit == 0 ? TUNA_MAX_INPUT_BYTES : (size_t)limit;
 }
 
 static injection setting(const char *text) {

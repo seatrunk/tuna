@@ -254,7 +254,7 @@ Inside the kernel lock, it checks in this order:
 3. Every task in `depends_on` is `done` (`UNMET_DEPENDENCIES`).
 4. No `running` or `in_review` task collides with its `files_scope` (`SCOPE_COLLISION`).
 
-Only the transition checks above run; structural validation is separate (`validate`, `next`, and `status` perform it).
+The command checks only the fields needed for the transition. A malformed dependency list on the candidate, or an unreadable scope list or invalid path on the candidate or an active task, stops the claim with exit `2` and leaves the plan unchanged. An explicit empty scope list has no paths to compare. Run `validate` before scheduling to enforce the full schema, including the nonempty scope rule. `next` and `status` also check the structure.
 
 On success, it sets `status = "running"`, writes `started_at` in UTC (`RFC3339`, truncated to the second), and persists atomically. The returned `data` is the updated task.
 
@@ -399,6 +399,9 @@ Idempotent successes that do not rewrite the file: `record --review` on `in_revi
 - **Read defaults:** An omitted root `max_attempts` means `3`; an omitted `attempts` means `0`; an omitted or `null` `depends_on` means `[]`. Omitted optional fields stay omitted on rewrite until Tuna changes their values.
 - **Per-task `max_attempts`:** Optional integer `>= 1` that overrides the global `max_attempts` for that task only; the root value is never changed by this override.
 - **`reopen_history`:** Optional array of `{at, reason, previous_blocked_reason, extra_attempts}` objects appended by `record --reopen`, preserved across rewrites and later reopens.
+- `record --fail` and `record --reopen` return exit `2` without changing the plan if an explicit `attempts` is invalid. The value must be a nonnegative signed 64-bit integer.
+- The size limit of 256 MiB applies to both the input file and its formatted replacement, including whitespace. If the replacement would exceed the limit, the original stays in place.
+- A malformed UTF-8 byte in a raw metadata string is preserved in the saved value. The command response uses the Unicode replacement character so stdout stays valid UTF-8.
 - **Extra field preservation:** Any field outside Tuna's schema (`title`, `thread`, `branch`, `pr`, `sha`, `covers`, etc.) is kept intact, preserving arbitrary numeric precision and nested structure.
 - **Root formatting:** 2-space indentation, root keys in order `spec_id`, `tasks`, `max_attempts`, then unknown root keys in alphabetical order, and a trailing `\n`.
 - **Canonical formatting:** 2-space indentation, known task keys in this schema order — `id`, `depends_on`, `files_scope`, `verification`, `status`, `attempts`, `tier`, `started_at`, `last_error`, `blocked_reason`, `max_attempts`, `reopen_history` — followed by unknown keys in alphabetical order, and a trailing `\n`.
@@ -420,6 +423,8 @@ Read-only commands (`validate`, `next`, `status`) and `version` never acquire th
 #### Filesystem assumptions
 
 - Keep plans on a local filesystem with working exclusive locks and atomic same-directory renames. Network and synchronized folders are not covered by these guarantees.
+- On Linux and macOS, use one OS account for writes to a plan. The account must own the plan and lock files. A new lock is private to the owner. Plan replacement preserves permission bits but does not copy an existing group assignment or POSIX ACLs.
+- On Windows, writers need permission to list the parent directory so they can hold it against renames during the transaction.
 - The lock is advisory between Tuna processes. Do not edit `tasks.json` with another program while `start` or `record` is running, and do not delete `tasks.lock`.
 - Readers see the complete old file or the complete new file, not a partial write.
 - `start` and `record` refuse a `tasks.json` or `tasks.lock` that is a symbolic link (or a Windows reparse point), and a `tasks.lock` with extra hard links. Read-only commands follow links to regular files. A linked parent directory is accepted.
@@ -535,7 +540,7 @@ Use `-DCMAKE_C_COMPILER=gcc` for GCC. On Windows, run the same commands from a V
 | Windows x64 and arm64 | Microsoft C runtime, statically linked |
 | macOS x64 and arm64 | System libraries; pass `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"` for a Universal binary |
 
-CTest runs four suites. `contract` checks command-line behavior, `stress` runs concurrent processes, `faults` injects allocation, locking and persistence failures, and `releasecheck` checks the release tooling. Linux CI also runs `python3 tests/test_repository.py --binary build/tuna` outside CTest. See [the test guide](tests/README.md) for details.
+CTest runs five suites. `contract` checks command-line behavior, `transitions` checks state changes on malformed input, `stress` runs concurrent processes, `faults` injects allocation, locking and persistence failures, and `releasecheck` checks the release tooling. Linux CI also runs `python3 tests/test_repository.py --binary build/tuna` outside CTest. See [the test guide](tests/README.md) for details.
 
 You can compare the contract with an earlier Tuna binary separately.
 
@@ -543,7 +548,7 @@ You can compare the contract with an earlier Tuna binary separately.
 python3 tests/contract.py build/tuna --reference /path/to/earlier/tuna
 ```
 
-See [`docs/architecture.md`](docs/architecture.md) for the source layout and design.
+See the [architecture](docs/architecture.md), [benchmark method](bench/README.md) and [distribution guide](packaging/README.md) for details on the native port.
 
 ---
 

@@ -92,6 +92,14 @@ jobs:
           build O2-thin O2 thin
           build O2-full O2 full
           build O3-full O3 full
+      - name: Rebuild and verify the Linux distribution candidate
+        env:
+          TUNA_TARGET: linux-amd64
+          TUNA_VERSION: dev
+        run: |
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          bash .github/scripts/package-linux.sh
+          python3 tests/distribution.py out linux/amd64
       - name: Download the reference binary
         id: reference
         run: |
@@ -100,7 +108,6 @@ jobs:
           echo "$REFERENCE_SHA256  $reference" | sha256sum --check --strict
           chmod 0755 "$reference"
       - name: Benchmark
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.reference.outcome == 'success' }}
         run: >-
           python3 bench/bench.py
           --build O2=build-O2
@@ -110,6 +117,7 @@ jobs:
           --build O2-thin=build-O2-thin
           --build O2-full=build-O2-full
           --build O3-full=build-O3-full
+          --candidate out
           --reference "$RUNNER_TEMP/tuna-reference"
           --reference-sha256 "$REFERENCE_SHA256"
           --json benchmark.json
@@ -142,6 +150,14 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DTUNA_OPT=O2 -DTUNA_LTO=full \
             -DTUNA_VERSION=dev -DTUNA_COMMIT="$GITHUB_SHA"
           cmake --build full --target tuna
+      - name: Rebuild and verify the Linux distribution candidate
+        env:
+          TUNA_TARGET: linux-amd64
+          TUNA_VERSION: dev
+        run: |
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          bash .github/scripts/package-linux.sh
+          python3 tests/distribution.py out linux/amd64
       - name: Verify the historical executable
         run: |
           reference="$RUNNER_TEMP/tuna-reference"
@@ -152,6 +168,7 @@ jobs:
         run: >-
           python3 bench/bench.py --growth --min-rounds 5 --max-rounds 25
           --build O2=baseline --build O2-full=full
+          --candidate out
           --reference "$RUNNER_TEMP/tuna-reference"
           --reference-sha256 "$REFERENCE_SHA256"
           --json growth.json

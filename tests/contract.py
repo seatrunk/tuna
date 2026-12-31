@@ -3,10 +3,11 @@
 
 Usage: python3 contract.py TUNA [--reference BINARY] [-v] [-k PATTERN]
 
-With --reference, every command also runs with the reference binary on an
-isolated copy of the same directory. Exit code, stdout and the resulting files
-must match after normalizing new timestamps, directory names and version
-metadata. The text on stderr is not compared because it depends on the system.
+With --reference, compare commands on isolated copies of the same directory.
+Exit code, stdout and the resulting files must match after normalizing new
+timestamps, directory names and version metadata. The tests for malformed
+UTF-8 and overflowing attempt counters assert the v1.3.0 differences locally.
+The text on stderr is not compared because it depends on the system.
 """
 
 import argparse
@@ -953,6 +954,15 @@ class Reports(Case):
 
 
 class Serialization(Case):
+    def legacy_on(self, *args):
+        """Capture a successful v1.3.0 command for a known behavior change."""
+        twin = os.path.join(self.base, "legacy")
+        shutil.rmtree(twin, True)
+        shutil.copytree(self.dir, twin, symlinks=True)
+        legacy = execute(REFERENCE, [*args, "--tasks", os.path.join(twin, "tasks.json")], twin, {})
+        self.assertEqual((0, b""), (legacy.code, legacy.err), args)
+        return twin, legacy
+
     def test_canonical_file(self):
         self.write(self.tasks, (
             '{"z": [],\r\n "max_attempts": 9, "\u00e9": {}, "Z": {"b": [1, {"a": []}], "a": null},\r\n'
@@ -1032,10 +1042,41 @@ class Serialization(Case):
                         self.assertEqual(2, stored.count(field + b"}"), command)
 
     def test_invalid_utf8_metadata_is_kept(self):
-        self.write(self.tasks, json.dumps(plan(task("A", x="@"))).encode().replace(b"@", b"\xff"))
-        self.on(0, "start", "A")
-        self.assertIn(b'"x":"\xff"', self.raw)
-        self.assertIn(b'"x": "\xff"', self.read())
+        replacement = b"\xef\xbf\xbd"
+        # Include a nested key, an overlong sequence, a surrogate, valid
+        # UTF-8, an existing escape and a truncated sequence after ASCII.
+        prefix = b'"0123456789abcdef'
+        middle = b'\\u0041\xf0\x9f\x90\x9f'
+        token = prefix + b'\xc0\xaf\xed\xa0\x80' + middle + b'\xe2\x82"'
+        nested = b'{"\x80":[' + token + b']}'
+        pretty = b'{\n        "\x80": [\n          ' + token + b'\n        ]\n      }'
+        repaired = b'{"' + replacement + b'":[' + prefix + replacement * 5 + middle + replacement * 2 + b'"]}'
+        for original, stored, emitted in ((b'"\xff"', b'"\xff"', b'"' + replacement + b'"'),
+                                          (nested, pretty, repaired)):
+            self.fresh()
+            source = json.dumps(plan(task("A", x="@"))).encode().replace(b'"@"', original)
+            self.write(self.tasks, source)
+            for args in (("status",), ("next",), ("start", "A"), ("record", "A", "--fail")):
+                with self.subTest(value=original, args=args):
+                    if REFERENCE is not None:
+                        before = tree(self.dir)
+                        twin, legacy = self.legacy_on(*args)
+                    if args[0] in ("status", "next"):
+                        self.unchanged(0, *args, reference=False)
+                        self.assertEqual(source, self.read())
+                    else:
+                        self.on(0, *args, reference=False)
+                        self.assertEqual(1, self.read().count(b'"x": ' + stored))
+                    self.raw.decode("utf-8", "strict")
+                    self.assertEqual(1, self.raw.count(b'"x":' + emitted))
+                    if REFERENCE is not None:
+                        # The legacy envelope leaked exactly the source bytes.
+                        # Compare everything else, including the unmodified files.
+                        self.assertEqual(1, legacy.out.count(b'"x":' + original))
+                        expected = legacy.out.replace(b'"x":' + original, b'"x":' + emitted, 1)
+                        self.compare([*args, "--tasks", self.tasks], before,
+                                     Result(0, self.raw, b""), tree(self.dir),
+                                     legacy._replace(out=expected), tree(twin), twin)
 
     def test_escaped_keys_and_ids(self):
         text = json.dumps(plan(task("T-1"))).replace('"T-1"', '"T\\u002d1", "caf\\u00e9<": {"\\u0061": 1}')
@@ -1082,9 +1123,37 @@ class Serialization(Case):
         self.setup_plan(task("A", status="blocked", attempts=top - 1000000))
         data = self.on(0, "record", "A", "--reopen", "--reason", "r", "--extra-attempts", "1000000")[0]
         self.assertEqual(top, data["max_attempts"])
-        # Values outside the integer range are ignored by the writers.
-        self.setup_plan(task("A", status="running", attempts=2 ** 63, max_attempts=2 ** 64))
-        self.assertEqual(1, self.on(0, "record", "A", "--fail")[0]["attempts"])
+        # An unusable task limit still falls back to the plan's limit.
+        for limit in (1, 3):
+            self.setup_plan(task("A", status="running", attempts=0, max_attempts=2 ** 64),
+                            max_attempts=limit)
+            data = self.on(0, "record", "A", "--fail")[0]
+            self.assertEqual((1, limit == 1, 2 ** 64),
+                             (data["attempts"], data["escalate"], data["max_attempts"]))
+
+        # A counter outside the signed range must never be treated as zero.
+        for status, flags in (("running", ("--fail",)), ("blocked", ("--reopen", "--reason", "r"))):
+            with self.subTest(flags=flags):
+                self.setup_plan(task("A", status=status, attempts=2 ** 63, max_attempts=2 ** 64))
+                if REFERENCE is not None:
+                    twin, legacy = self.legacy_on("record", "A", *flags)
+                self.unchanged(2, "record", "A", *flags, reference=False)
+                if REFERENCE is None:
+                    continue
+                # v1.3.0 reset the counter on failure and reopened without
+                # granting an extra attempt when the counter was unreadable.
+                if flags == ("--fail",):
+                    stored = task("A", attempts=1, tier="medium", max_attempts=2 ** 64)
+                    emitted = dict(stored, escalate=False)
+                else:
+                    stamp = json.loads(legacy.out)["data"]["reopen_history"][0]["at"]
+                    self.recent(stamp)
+                    history = [dict(at=stamp, reason="r", previous_blocked_reason="", extra_attempts=0)]
+                    stored = task("A", attempts=2 ** 63, max_attempts=2 ** 64, reopen_history=history)
+                    emitted = stored
+                envelope = dict(ok=True, command="record", data=emitted, errors=[])
+                self.assertEqual(json.dumps(envelope, separators=(",", ":")).encode() + b"\n", legacy.out)
+                self.assertEqual({"tasks.json": canonical(plan(stored)), "tasks.lock": b"<lock>"}, tree(twin))
 
 
 def main():

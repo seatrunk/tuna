@@ -40,7 +40,7 @@ at exit. Allocation failures and limits are reported as exit code `2`. Unknown
 fields keep their original values, including numbers too large for native types,
 and are written in a fixed key order.
 
-The limits are 256 MiB for `tasks.json`, 10,000 levels of JSON nesting, and 8 GiB
+The limits are 256 MiB for both input and formatted `tasks.json`, 10,000 levels of JSON nesting, and 8 GiB
 for the arena. A line in the `SPEC.md` header must be shorter than 64 KiB.
 
 ## Persistence
@@ -78,9 +78,10 @@ follow links to regular files.
 
 ## Tests
 
-`ctest` runs four Python suites.
+`ctest` runs five Python suites.
 
 - `contract` runs `tuna` and checks output, exit codes, and saved state;
+- `transitions` checks that unsafe changes leave the input untouched.
 - `stress` runs concurrent processes against shared plans;
 - `faults` makes allocation, locking, writing, and renaming fail at chosen points.
 - `releasecheck` validates changelog parsing and release metadata.

@@ -78,8 +78,9 @@ static tuna_result full_path(tuna_file *file, tuna_arena *arena) {
     return TUNA_OK;
 }
 
-/* Hold the parent without delete sharing, and use its resolved name for all
- * subsequent accesses so a junction swap cannot redirect a pending write. */
+/* Attribute-only access need not participate in share checks. Request
+ * directory data access without delete sharing for the full transaction.
+ * Subsequent accesses use the resolved directory, not the original alias. */
 static tuna_result pin_parent(tuna_file *file, tuna_arena *arena) {
     wchar_t *slash = wcsrchr(file->wide_path, L'\\');
     if (slash == NULL || slash == file->wide_path || slash[1] == L'\0' ||
@@ -93,8 +94,9 @@ static tuna_result pin_parent(tuna_file *file, tuna_arena *arena) {
     wchar_t *end = slash[-1] == L':' ? name : slash;
     wchar_t saved = *end;
     *end = L'\0';
-    file->dir = CreateFileW(file->wide_path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                            NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    file->dir = CreateFileW(file->wide_path, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                            FILE_FLAG_BACKUP_SEMANTICS, NULL);
     *end = saved;
     if (file->dir == INVALID_HANDLE_VALUE) {
         return windows_failure(file, "open directory", file->parent);
