@@ -14,7 +14,7 @@ case "$(uname -s)/$(uname -m)" in
     Linux/x86_64|Linux/amd64) target=linux-amd64; expected=@LINUX_AMD64@ ;;
     Linux/aarch64|Linux/arm64) target=linux-arm64; expected=@LINUX_ARM64@ ;;
     Darwin/x86_64|Darwin/arm64)
-        mac_version=$(sw_vers -productVersion)
+        mac_version=$(SYSTEM_VERSION_COMPAT=0 sw_vers -productVersion)
         [ "${mac_version%%.*}" -ge 13 ] || fail 'Tuna requires macOS 13 or later.'
         target=darwin-universal; expected=@DARWIN_UNIVERSAL@ ;;
     *) fail 'Supported hosts are Linux x86-64/ARM64 and macOS 13+ Intel/Apple Silicon.' ;;

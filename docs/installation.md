@@ -32,7 +32,7 @@ explains release provenance and the platform signing limits.
 
 1. Choose **Extract All**. Open the extracted folder containing `INSTALL.txt`.
 2. Double-click `install.cmd`. Windows PowerShell verifies and copies `tuna.exe`
-   for your account. From a terminal, `.\install.cmd --no-pause` skips the prompt.
+   for your account. From a terminal, `cmd.exe /d /c install.cmd --no-pause` skips the prompt.
 3. For the published version, run the following in PowerShell. A candidate has
    its own directory, so copy the matching lines from its `INSTALL.txt` instead.
 
@@ -101,7 +101,7 @@ already there differs, the installer stops. To try the new build alongside
 another, select a fresh, private folder on a local disk. For example, run
 `TUNA_INSTALL_DIR="$HOME/tuna-v2/bin" sh install.sh` on Unix. In PowerShell,
 set `$env:TUNA_INSTALL_DIR = "$HOME\tuna-v2\bin"` in a new terminal, then run
-`.\install.cmd --no-pause`. Use the selected directory in the PATH examples.
+`cmd.exe /d /c install.cmd --no-pause`. Use that directory in the PATH examples.
 If another Tuna still appears first, use the full path and check your PATH
 ordering before [migrating a plan](migration.md).
 

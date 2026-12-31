@@ -34,8 +34,9 @@ FIRST LAUNCH
   Windows may display a SmartScreen warning. This package has no Authenticode
   signature. macOS may ask for approval because Tuna is not notarized. If
   the only issue is the developer identity and you trust the verified file,
-  review the specific prompt in System Settings > Privacy & Security. Apple
-  describes the per-app Open Anyway option at https://support.apple.com/en-us/102445
+  after the first launch attempt, review System Settings > Privacy & Security.
+  Apple describes the per-app Open Anyway option here.
+  https://support.apple.com/en-us/102445
   Stop on a damage or malware warning. Keep system protections enabled.
 
 FIRST PLAN

@@ -84,6 +84,15 @@ def exercise(work):
     out = normal / NAME
     original = src.read_bytes()
 
+    if PLATFORM.startswith("darwin/"):
+        tools = work / "unsupported"
+        tools.mkdir()
+        probe = tools / "sw_vers"
+        probe.write_text("#!/bin/sh\necho 12.7.6\n", encoding="ascii")
+        probe.chmod(0o700)
+        invoke(launch, bundle, dict(env, PATH=str(tools) + os.pathsep + env["PATH"]), False)
+        require(not out.exists(), "Accepted an unsupported macOS version")
+
     # No installation may take place when the chosen bytes differ from the build.
     src.write_bytes(original + b"bad")
     invoke(launch, bundle, env, False)
@@ -94,8 +103,10 @@ def exercise(work):
     require(out.read_bytes() == original and os.access(out, os.X_OK), "Incorrect installation")
     identity = out.stat()
     repeat = (["pwsh", "-NoProfile", "-NonInteractive", "-Command",
-               r"& .\install.cmd --no-pause; exit $LASTEXITCODE"] if WINDOWS else launch)
-    invoke(repeat, bundle, env)
+               r"& $env:COMSPEC /d /c install.cmd --no-pause; exit $LASTEXITCODE"] if WINDOWS else launch)
+    confirmation = invoke(repeat, bundle, env)
+    expected = f"Tuna {VERSION} ({COMMIT[:10]}) installed at ".encode("ascii")
+    require(expected in confirmation, f"No installer confirmation on second run: {confirmation!r}")
     require(os.path.samestat(identity, out.stat()), "Reinstall replaced a working file")
     require(list(normal.iterdir()) == [out], "Unexpected installation files")
     instructions = (bundle / "INSTALL.txt").read_text(encoding="ascii")
