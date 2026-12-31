@@ -80,4 +80,4 @@ Follow the PATH instructions in `INSTALL.txt` and run `tuna version`.
 
 
 if __name__ == "__main__":
-    print(installation_notes(sys.argv[1]), end="")
+    sys.stdout.buffer.write(installation_notes(sys.argv[1]).encode("utf-8"))

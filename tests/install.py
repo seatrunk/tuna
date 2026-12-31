@@ -72,7 +72,7 @@ def exercise(work):
     env = dict(os.environ, HOME=str(home), LOCALAPPDATA=str(home))
     env.pop("TUNA_INSTALL_DIR", None)
     if WINDOWS:
-        launch = [os.environ["COMSPEC"], "/d", "/c", "install.cmd", "--no-pause"]
+        launch = [os.environ["COMSPEC"], "/d", "/c", r".\install.cmd", "--no-pause"]
         normal = home / "Programs/Tuna"
     else:
         launch = ["sh", "install.sh"]
@@ -103,7 +103,7 @@ def exercise(work):
     require(out.read_bytes() == original and os.access(out, os.X_OK), "Incorrect installation")
     identity = out.stat()
     repeat = (["pwsh", "-NoProfile", "-NonInteractive", "-Command",
-               r"& $env:COMSPEC /d /c install.cmd --no-pause; exit $LASTEXITCODE"] if WINDOWS else launch)
+               r"& $env:COMSPEC /d /c .\install.cmd --no-pause; exit $LASTEXITCODE"] if WINDOWS else launch)
     confirmation = invoke(repeat, bundle, env)
     expected = f"Tuna {VERSION} ({COMMIT[:10]}) installed at ".encode("ascii")
     require(expected in confirmation, f"No installer confirmation on second run: {confirmation!r}")

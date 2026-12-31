@@ -311,7 +311,8 @@ class SourceTree(unittest.TestCase):
         tag = "v" + match(r"^project\(tuna VERSION (\d+\.\d+\.\d+) LANGUAGES C\)$",
                           read("CMakeLists.txt"))
         output = subprocess.check_output(
-            [sys.executable, ROOT / "packaging/installer.py", tag], encoding="utf-8", cwd=ROOT)
+            [sys.executable, ROOT / "packaging/installer.py", tag], encoding="utf-8", cwd=ROOT,
+            env=dict(os.environ, PYTHONIOENCODING="ascii"))
         base = f"https://github.com/seatrunk/tuna/releases/download/{tag}"
         self.assertIn(f"({base}/tuna-{tag}-setup.zip)", output)
         self.assertIn(f"({base}/SHA256SUMS)", output)
