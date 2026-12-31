@@ -546,7 +546,7 @@ class Graphs(contract.Case):
                     if status in ("running", "in_review"):
                         self.assertEqual([], data["ready"])
                         errors = self.unchanged(1, "start", "P")[1]
-                        message = 'scope "%s" collides with task "R" scope "%s"' % (left, right)
+                        message = 'task "P": scope "%s" collides with task "R" scope "%s"' % (left, right)
                         self.assertEqual([dict(code="SCOPE_COLLISION", task_id="P", message=message)], errors)
                     else:
                         self.assertEqual([pending], data["ready"])

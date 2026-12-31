@@ -911,7 +911,7 @@ class Validation(Case):
                     self.assertEqual({"tasks.json": canonical(plan(started, rows[1])), "tasks.lock": b"<lock>"},
                                      tree(twin))
                 errors = self.unchanged(1, "start", "A", reference=False)[1]
-                message = 'scope "%s" collides with task "B" scope "%s"' % (left, right)
+                message = 'task "A": scope "%s" collides with task "B" scope "%s"' % (left, right)
                 self.assertEqual([dict(code="SCOPE_COLLISION", task_id="A", message=message)], errors)
 
     def test_verification(self):

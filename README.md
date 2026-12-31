@@ -496,7 +496,7 @@ The example above is pretty-printed for readability; real output is compact on o
 | `CYCLE_DETECTED` | `validate`, `next`, `status` | Cycle found in the `depends_on` graph |
 | `EMPTY_FILES_SCOPE` | `validate`, `next`, `status` | Empty `files_scope` |
 | `INVALID_PATH` | `validate`, `next`, `status` | Absolute path, `..`, `:`, `\`, or glob (`*`, `?`, `[`) in `files_scope` |
-| `SCOPE_COLLISION` | `validate`, `start` | File or directory-prefix overlap between concurrent tasks |
+| `SCOPE_COLLISION` | `validate`, `next`, `status`, `start` | Overlapping file, directory or repository-wide scopes between concurrent tasks |
 | `INVALID_VERIFICATION` | `validate`, `next`, `status` | Missing, malformed, multi-line, *no-op*, or placeholder verification command |
 | `TASK_NOT_FOUND` | `start`, `record` | The given `<id>` does not exist in `tasks` |
 | `INVALID_TRANSITION` | `start`, `record` | State transition not allowed from the task's current status |
