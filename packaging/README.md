@@ -83,13 +83,24 @@ Tagged notes also include the verified changelog section. Publication
 checks the notes digest and package checksums before attestation. No
 installation runs in the publishing job.
 
-The six native jobs compare the received notes with a fresh rendering
-from the checkout. They run the trusted templates with disposable keys
-and local download fixtures. They cover invalid proofs, failed transfers, digest mismatch,
-repeat installs and preservation of existing files. A development push
-also checks the [agent helper](../docs/agents.md) and its JSON stdout.
-The fixtures exercise the release URL and ZIP layout before a tag exists.
-They cannot demonstrate availability of an unpublished URL.
+Each native job also downloads the original Actions ZIP by assembly artifact
+ID without extracting it. It checks the archive SHA-256 and compares all
+thirteen members byte for byte with the separate extracted download.
+For eligible development builds, offline preparation from both inputs must
+reproduce `release-notes/tuna-v2.txt` exactly. The job verifies the original
+ZIP with a temporary proof over that manifest. The log records
+`Verified original Actions ZIP` with the artifact ID, digest and native platform.
+
+The direct commands and [agent helper](../docs/agents.md) use local transport
+that returns the same original candidate ZIP, not a recompressed copy.
+The jobs compare the commands and agent arguments with the received notes.
+Only temporary copies trust a freshly generated test key in place of the
+owner's key. The unmodified verifier, commands and agent must reject it.
+Tests cover agent JSON output, invalid proofs, failed transfers, digest
+mismatches, repeat installs and preservation of existing files.
+Tagged builds use the asset directory for offline verification and the
+setup ZIP for direct installs. Each build simulates the other channel's
+layout and transport; these checks do not prove live URL availability.
 
 ## Publication boundary
 
@@ -105,6 +116,7 @@ and forks retain native checks but export only a `channel=rehearsal`
 inventory (`tuna-rehearsal.txt`) instead of an installable manifest.
 The run summary omits installation commands. Commands in those test notes
 pin the incompatible inventory and cannot authorize installation.
+Rehearsal tests sign only a separate local test manifest, never the inventory.
 
 Before an approved stable release, check the following on the exact revision.
 

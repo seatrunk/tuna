@@ -39,29 +39,35 @@ def arguments(build, setup_sha, message_sha):
     return [build.source, setup_sha, build.commit, build.attempt, build.artifact, build.archive, message_sha]
 
 
+def agent_blocks(args):
+    pins = " ".join(args)
+    return [f'python3 packaging/direct.py {pins} --dir "$TUNA_INSTALL_DIR"',
+            f'python packaging/direct.py {pins} --dir "$env:TUNA_INSTALL_DIR"']
+
+
 def check_notes():
-    build, message = checks.workflow_manifest()
+    build, message, eligible = checks.workflow_manifest()
     setup_sha = digest(ZIP)
     message_sha = hashlib.sha256(message).hexdigest()
     raw = (ROOT / "notes/release-notes.md").read_bytes()
     require(hashlib.sha256(raw).hexdigest() == os.environ["NOTES_SHA"], "Wrong notes")
-    prefix = installer.installation_notes(build, setup_sha, message_sha)
-    require(raw.startswith(prefix.encode()), "Installation notes are stale")
+    prefix = installer.installation_notes(build, setup_sha, message_sha).encode()
+    require(raw.startswith(prefix), "Installation notes are stale")
     if VERSION == "dev":
-        require(raw == prefix.encode(), "Unexpected text in candidate notes")
-    require("\t" not in prefix and "\r" not in prefix, "Escaping changed a Windows path")
-    blocks = re.findall(r"^```(?:sh|powershell)\n(.*?)\n```$", prefix, re.S | re.M)
+        require(raw == prefix, "Unexpected text in candidate notes")
+    received = raw[:len(prefix)].decode("utf-8")
+    require("\t" not in received and "\r" not in received, "Escaping changed a Windows path")
+    blocks = re.findall(r"^```(?:sh|powershell)\n(.*?)\n```$", received, re.S | re.M)
     require(len(blocks) == 4 and tuple(blocks[:2]) == direct.commands(build, setup_sha, message_sha),
             "Wrong direct commands")
-    args = " ".join(arguments(build, setup_sha, message_sha))
-    require(blocks[2:] == [f'python3 packaging/direct.py {args} --dir "$TUNA_INSTALL_DIR"',
-                           f'python packaging/direct.py {args} --dir "$env:TUNA_INSTALL_DIR"'], "Wrong agent pin")
+    require(blocks[2:] == agent_blocks(arguments(build, setup_sha, message_sha)), "Wrong agent pin")
     for bad in ("a" * 63, "b" * 64 + "\n", "A" * 64):
         checks.reject(direct.commands, build, bad, message_sha)
         checks.reject(direct.commands, build, setup_sha, bad)
     for source in ("latest", "v2.0.0;echo", "run-0"):
         checks.reject(replace, build, source=source)
-    return build
+    # Never authorize the rehearsal inventory or run the blocks pinned to it.
+    return build, ((message, blocks) if eligible else None)
 
 
 # Windows PowerShell starts gh.exe with Process and reads the binary stream.
@@ -210,11 +216,13 @@ def snapshot(binary):
     return digest(binary), info.st_ino, info.st_mode, info.st_mtime_ns
 
 
-def command(copy, build, setup_sha, message_sha, destination, agent, production):
+def command(copy, build, setup_sha, message_sha, destination, agent, production, published=None):
     args = arguments(build, setup_sha, message_sha)
     if agent:
+        if published is not None:
+            require(agent_blocks(args) == published[2:], "Agent arguments differ from received notes")
         return [sys.executable, "-B", AGENT if production else copy / "direct.py", *args, "--dir", destination]
-    blocks = direct.commands(build, setup_sha, message_sha)
+    blocks = published[:2] if published is not None else direct.commands(build, setup_sha, message_sha)
     if not production:
         # Import the two copied modules in their own interpreter; never patch
         # the production module or add a runtime pin override to the installer.
@@ -226,12 +234,13 @@ print(json.dumps(direct.commands(build, setup, message)))
         raw = subprocess.check_output([sys.executable, "-B", "-c", render, *args], cwd=copy, timeout=30)
         disposable = json.loads(raw)
         pin = digest(copy / "test.der")
-        require(disposable == [block.replace(sig.PIN, pin) for block in blocks], "Unexpected test command changes")
+        require(all(block.count(sig.PIN) == 1 for block in blocks) and
+                disposable == [block.replace(sig.PIN, pin) for block in blocks], "Unexpected test command changes")
         blocks = disposable
     return [*POWERSHELL, blocks[1]] if WINDOWS else ["/bin/sh", "-c", blocks[0]]
 
 
-def exercise(work, copy, proof, env, build, folder, payload):
+def exercise(work, copy, proof, env, build, folder, payload, notes=None):
     setup = folder / f"tuna-{build.version}-setup.zip"
     candidate = build.channel == "candidate"
     tool = "gh" if candidate else "curl"
@@ -242,9 +251,14 @@ def exercise(work, copy, proof, env, build, folder, payload):
     message = proof / sig.MESSAGE
     signature = proof / sig.SIGNATURE
     log = Path(env["TEST_LOG"])
+    exported, blocks = notes if notes is not None else (None, None)
 
     def approve(identity):
-        message.write_bytes(sig.manifest(folder, identity))
+        if exported is not None and identity == build:
+            message.write_bytes(exported)
+        else:
+            # Only negative cases, rehearsals and the simulated opposite channel.
+            message.write_bytes(sig.manifest(folder, identity))
         checks.sign(copy, proof, identity.context)
         return digest(message)
 
@@ -253,7 +267,8 @@ def exercise(work, copy, proof, env, build, folder, payload):
 
     def run(error=None, *, download=False, agent=False, production=False, identity=build,
             pin=setup_sha, approved=message_sha, dest=destination, default=False, **changes):
-        launch = command(copy, identity, pin, approved, dest, agent, production)
+        published = blocks if (identity, pin, approved) == (build, setup_sha, message_sha) else None
+        launch = command(copy, identity, pin, approved, dest, agent, production, published)
         local = dict(current, **changes)
         if not default and not agent:
             local["TUNA_INSTALL_DIR"] = str(dest)
@@ -370,7 +385,7 @@ def exercise(work, copy, proof, env, build, folder, payload):
 
 def main():
     require(machine() == PLATFORM, "Expected a native host")
-    official = check_notes()
+    build, notes = check_notes()
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp).resolve()
         proof = work / "detached proof"
@@ -381,21 +396,23 @@ def main():
         shutil.copyfile(AGENT, copy / "direct.py")
         env = local_environment(work, proof)
 
-        # Actions re-packing need not reproduce the uploaded ZIP digest. Bind
-        # the disposable proof to the exact local envelope and the real run.
-        folder = dist_for(work, "dev")
-        payload = work / "actions.zip"
-        candidate = checks.candidate_identity(os.environ, actions_zip(folder, payload))
-        exercise(work, copy, proof, env, candidate, folder, payload)
-
-        tag = VERSION if VERSION != "dev" else "v2.0.0"
-        folder = dist_for(work, tag)
-        release = sig.Identity(tag, COMMIT, "-", "-", "-")
-        exercise(work, copy, proof, env, release, folder, folder / f"tuna-{tag}-setup.zip")
+        # Keep the received identity and transport bytes together. Only the
+        # opposite channel needs a synthetic layout and transport identity.
+        payload = checks.original_archive() if VERSION == "dev" else ZIP
+        exercise(work, copy, proof, env, build, DIST, payload, notes)
+        if VERSION == "dev":
+            release = sig.Identity("v2.0.0", COMMIT, "-", "-", "-")
+            folder = dist_for(work, release.version)
+            exercise(work, copy, proof, env, release, folder, folder / f"tuna-{release.version}-setup.zip")
+        else:
+            folder = dist_for(work, "dev")
+            payload = work / "actions.zip"
+            candidate = checks.candidate_identity(os.environ, actions_zip(folder, payload))
+            exercise(work, copy, proof, env, candidate, folder, payload)
         require(not [p for p in Path(env["TEMP"]).iterdir() if p.is_dir() and
                      ((p / "setup").exists() or (p / "incoming").exists() or list(p.glob("*.zip")))],
                 "Temporary installation data left behind")
-        print(f"Verified {official.source} direct install on {PLATFORM}, local transport, disposable ML-DSA-87, "
+        print(f"Verified {build.source} direct install on {PLATFORM}, local transport, disposable ML-DSA-87, "
               "native CLI, agent JSON and refusals")
 
 

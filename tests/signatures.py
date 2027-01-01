@@ -107,8 +107,31 @@ def workflow_manifest():
     require(name == (sig.MESSAGE if eligible else "tuna-rehearsal.txt"), "Wrong workflow channel")
     notes = ROOT / "notes"
     require({p.name for p in notes.iterdir()} == {"release-notes.md", name}, "Unexpected notes files")
-    require((notes / name).read_bytes() == message, "Unexpected workflow manifest")
-    return identity, message
+    exported = (notes / name).read_bytes()
+    require(exported == message, "Unexpected workflow manifest")
+    return identity, exported, eligible
+
+
+def original_archive():
+    # The action may nest the download. Neither its basename nor its extension
+    # identifies it: pin the only file to the digest from the assembly attempt.
+    paths = [p for p in (ROOT / "original-archive").rglob("*") if not p.is_dir()]
+    require(len(paths) == 1 and paths[0].is_file() and not paths[0].is_symlink(),
+            "Expected one original Actions archive")
+    path = paths[0]
+    require(sha(path) == os.environ["ARCHIVE_SHA"], "Original Actions ZIP SHA-256 mismatch")
+    return path
+
+
+def check_members(path):
+    files = sorted(DIST.iterdir(), key=lambda p: p.name)
+    with zipfile.ZipFile(path) as archive:
+        entries = sorted(archive.infolist(), key=lambda e: e.orig_filename)
+        require(len(files) == 13 and [e.orig_filename for e in entries] == [p.name for p in files],
+                "Original Actions ZIP file set differs from dist")
+        for entry, member in zip(entries, files):
+            require(entry.file_size == member.stat().st_size and archive.read(entry) == member.read_bytes(),
+                    f"Original Actions ZIP differs from dist: {member.name}")
 
 
 def cli(script, command, dist, proof, identity, failure=None, env=None):
@@ -215,20 +238,20 @@ def check_contents(work, script, proof, identity):
     cli(SCRIPT, "prepare", DIST, work / "different", wrong, b"provenance mismatch")
 
 
-def check_archive(work, script, proof, identity):
-    path = work / "outer.zip"
-    with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as archive:
-        for member in DIST.iterdir():
-            archive.write(member, member.name)
-    local = replace(identity, archive=sha(path))
-    cli(SCRIPT, "prepare", path, proof, local)
-    require((proof / sig.MESSAGE).read_bytes() == sig.manifest(DIST, local), "ZIP and directory differ")
-    sign(work, proof, local.context)
-    cli(script, "verify", path, proof, local)
-    with zipfile.ZipFile(path, "a") as archive:
+def check_archive(work, script, proof, identity, path):
+    prepared = work / "prepared from ZIP"
+    cli(SCRIPT, "prepare", path, prepared, identity)
+    require((prepared / sig.MESSAGE).read_bytes() == (proof / sig.MESSAGE).read_bytes(),
+            "Original Actions ZIP and signed manifest differ")
+    cli(script, "verify", path, proof, identity)
+    cli(SCRIPT, "verify", path, proof, identity, b"Untrusted public key")
+
+    changed = work / "changed.zip"
+    shutil.copyfile(path, changed)
+    with zipfile.ZipFile(changed, "a") as archive:
         archive.writestr("../outside", b"unexpected")
-    cli(script, "verify", path, proof, local, b"ZIP SHA-256 mismatch")
-    cli(SCRIPT, "prepare", path, work / "unexpected", replace(local, archive=sha(path)), b"ZIP file set")
+    cli(script, "verify", changed, proof, identity, b"ZIP SHA-256 mismatch")
+    cli(SCRIPT, "prepare", changed, work / "unexpected", replace(identity, archive=sha(changed)), b"ZIP file set")
     require(not (work.parent / "outside").exists(), "Unexpected ZIP extraction")
 
 
@@ -236,24 +259,28 @@ def main():
     platform = os.environ["PLATFORM"]
     require(machine() == platform, "Expected a native host")
     check_identity()
-    identity, _ = workflow_manifest()
+    identity, exported, eligible = workflow_manifest()
+    archive = original_archive()
+    check_members(archive)
     # Rehearsals exercise the real verifier with a local disposable fixture,
     # never by treating the exported rehearsal inventory as an official proof.
-    message = sig.manifest(DIST, identity)
+    message = exported if eligible else sig.manifest(DIST, identity)
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp).resolve() / "signature checks"
         work.mkdir()
+        prepared = work / "prepared from dist"
+        cli(SCRIPT, "prepare", DIST, prepared, identity)
+        require((prepared / sig.MESSAGE).read_bytes() == message, "Offline and workflow manifests differ")
         proof = work / "detached proof"
-        cli(SCRIPT, "prepare", DIST, proof, identity)
-        require((proof / sig.MESSAGE).read_bytes() == message, "Offline and workflow manifests differ")
+        proof.mkdir()
+        (proof / sig.MESSAGE).write_bytes(message)
         script = fixture(work, proof)
         check_proof(work, script, proof, identity)
         check_contents(work, script, proof, identity)
         if identity.channel == "candidate":
-            outer = work / "candidate proof"
-            outer.mkdir()
-            shutil.copyfile(proof / sig.PUBLIC, outer / sig.PUBLIC)
-            check_archive(work, script, outer, identity)
+            check_archive(work, script, proof, identity, archive)
+        print(f"Verified original Actions ZIP id={os.environ['ARTIFACT_ID']} "
+              f"sha256={os.environ['ARCHIVE_SHA']} platform={platform}")
         version = openssl(work, "version").decode("ascii").strip()
         print(f"ML-DSA-87 manifest verified on {platform} with {version} (disposable key only)")
 
