@@ -8,7 +8,12 @@ or a write. Tuna never runs verification commands.
 
 **Require proof for v2.** Set `TUNA_PROOF` to an absolute private directory
 containing `tuna-v2.txt`, the owner's `tuna-v2.sig` and `tuna-mldsa87.pub.pem`.
-Independently confirm the [pinned fingerprint](signatures.md). Keep proof
+For candidates retrieve `release-notes/tuna-v2.txt` from the approved assembly.
+Obtain the signature and public key from the owner after separate approval
+and offline signing. For releases use only the exact release's **Assets**:
+all three proof files are separate from the thirteen distribution files and
+available only if specifically authorized and attached after offline signing.
+Match the key to the independently confirmed [pinned fingerprint](signatures.md). Keep proof
 outside PATH, temporary files, checkout, downloads and installation. Stop on
 missing proof, expired artifact or any mismatch. Never sign, substitute a key,
 select the newest build or fall back to another version.
@@ -20,8 +25,8 @@ the calling project, not in the download. Use lowercase hexadecimal for the
 
 | Source | `SOURCE_ID` | `ATTEMPT`, `ARTIFACT_ID`, `ARCHIVE_SHA` |
 | --- | --- | --- |
-| [Published release](https://github.com/seatrunk/tuna/releases) | Exact tag such as `v2.0.0`; verify tag, commit and release attestations | Literal `-` for each of the three arguments |
-| [Development candidate](installation.md#download-a-candidate) | `run-` followed by the approved **Release** run ID | Run attempt, assembled `tuna-dev` artifact ID and original Actions ZIP SHA-256 |
+| [Published release](https://github.com/seatrunk/tuna/releases) | Exact tag such as `v2.0.0`; verify tag, commit and [release attestations](signatures.md#release-attestations) | Literal `-` for each of the three arguments |
+| [Development candidate](installation.md#download-a-candidate) | `run-` followed by the approved **Release** run ID | Successful `assemble` attempt (not a later `install` rerun), `tuna-dev` artifact ID and original Actions ZIP SHA-256 |
 
 Set `SETUP_SHA256` to the inner setup ZIP digest in `SHA256SUMS`, not the
 Actions ZIP or executable digest. Set `MANIFEST_SHA` to the approved digest
@@ -29,7 +34,7 @@ of the exact bytes of `tuna-v2.txt`. A candidate needs authenticated
 `gh api --allow-escape-sequences` with Actions read access. Releases use
 HTTPS without a GitHub account. Never include credentials in a command.
 
-**From a trusted checkout**, use Python 3, OpenSSL 3.5+ with ML-DSA-87 and
+**From a trusted checkout**, use Python 3, [OpenSSL 3.5+](installation.md#get-openssl) with ML-DSA-87 and
 the [native tools](installation.md#direct-install). Keep
 [`packaging/direct.py`](../packaging/direct.py) and [`signatures.py`](../packaging/signatures.py)
 together. Use an absolute private `TUNA_INSTALL_DIR` per build and platform.

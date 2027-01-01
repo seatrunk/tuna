@@ -11,13 +11,22 @@ The CLI needs no service, language runtime installation or network access.
    and open **Install Tuna candidate** in the **Release** summary. After
    publication use the exact [release](https://github.com/seatrunk/tuna/releases)
    instead. Independently confirm the source, commit, digests and commands.
-   Check the tag and GitHub/Sigstore attestations for a release.
-2. **Set up proof.** Use trusted OpenSSL 3.5+ with ML-DSA-87. Confirm the
-   [public key fingerprint](signatures.md) independently. Put `tuna-v2.txt`
-   from the matching `release-notes` artifact, the owner's `tuna-v2.sig`
-   and `tuna-mldsa87.pub.pem` in a private local folder. Keep it separate
-   from PATH, downloads, temporary files, checkout and installation. Set
-   its absolute path in your terminal:
+   Check the tag and [GitHub/Sigstore attestations](signatures.md#release-attestations) for a release.
+2. **Set up proof.** Use [OpenSSL 3.5+ with ML-DSA-87](#get-openssl).
+   Collect `tuna-v2.txt`, `tuna-v2.sig` and `tuna-mldsa87.pub.pem`:
+
+   - **Candidate:** take `release-notes/tuna-v2.txt` from the approved
+     assembly's `release-notes` artifact. Obtain the detached signature and public key
+     from the owner only after separate approval and offline signing.
+   - **Release:** look in **Assets** of that exact release for all three
+     files, separate from the thirteen distribution files. They are available
+     over HTTPS without an account only if specifically authorized and
+     attached after offline signing. The workflow does not attach them.
+
+   Stop if any file is absent. Match the key to an independently trusted
+   [fingerprint](signatures.md), not one supplied with the download. Keep
+   the three files in a private folder separate from PATH, downloads,
+   temporary files, checkout and installation. Set its absolute path:
 
    - Unix: `export TUNA_PROOF="$HOME/Tuna proof"`
    - PowerShell: `$env:TUNA_PROOF = "$HOME\Tuna proof"`
@@ -49,6 +58,19 @@ directory before installing side by side. Keep the verified distribution
 and proof for offline use. [Agents and CI](agents.md) can pin the build and
 digests, disable prompts and capture JSON in one call.
 
+### Get OpenSSL
+
+- **Linux x86-64 or ARM64:** use your OS package manager or a verified
+  [OpenSSL source release](https://openssl-library.org/source/).
+- **macOS Intel or Apple Silicon:** with [Homebrew](https://formulae.brew.sh/formula/openssl@3),
+  run `brew install openssl@3`, then `export PATH="$(brew --prefix openssl@3)/bin:$PATH"`.
+- **Windows x64 or ARM64:** choose the matching [OpenSSL installer](https://github.com/openssl/installer/releases),
+  verify its signature and put its trusted `bin` directory first on the session PATH.
+
+Check `command -v openssl` on Unix or `Get-Command openssl.exe` in PowerShell.
+In that same terminal run `openssl version` and `openssl list -signature-algorithms`.
+Stop unless the trusted executable reports OpenSSL 3.5 or newer and lists `ML-DSA-87`.
+
 ## Install from one ZIP
 
 One setup ZIP covers six platforms. **The ZIP alone is not proof.** The
@@ -58,10 +80,10 @@ following checks apply to offline setup, portable use and individual binaries.
 
 1. Collect the [proof files](#direct-install) separately. For a candidate,
    keep the original [Actions ZIP](#download-a-candidate) intact. For a
-   release, confirm the tag and commit and collect **all thirteen assets**
+   release, confirm the tag and commit and collect **all thirteen distribution assets**
    in one directory, including `SHA256SUMS` and `tuna-v2.0.0-setup.zip`.
    Exclude source archives. Keep `tuna.sigstore.json` outside and verify the
-   [release attestations](../packaging/README.md#publication-boundary).
+   [release attestations](signatures.md#release-attestations).
 2. **Before extracting or running anything**, use Python 3 and OpenSSL 3.5+
    in a trusted checkout to [verify the detached ML-DSA-87 proof and all assets](signatures.md#verify-offline)
    on the target host. Require exit 0 and `ML-DSA-87 manifest verified`.
@@ -180,8 +202,14 @@ The [distribution guide](../packaging/README.md) lists runtime and signing detai
 Choose a reviewed full commit on `refs/heads/development` in `seatrunk/tuna`. Open the
 [workflow runs](https://github.com/seatrunk/tuna/actions?query=branch%3Adevelopment)
 and confirm that CI, Release and Performance succeeded for that commit.
-Confirm the **Release** run ID, attempt and assembled `tuna-dev` artifact ID
-and SHA-256. Ignore intermediate artifacts, forks and rehearsals marked
+Confirm the **Release** run ID and the successful `assemble` job that uploaded
+`tuna-dev`. Match the artifact ID and full outer ZIP SHA-256 in its upload
+log to the approved values, artifact metadata and manifest. Use that job's
+attempt for `ATTEMPT`, the summary and `release-notes`. If only `install`
+reran (for example, attempt 2 using attempt 1's assembly), require a successful
+final run and evidence that it reused those exact artifacts. Never infer the
+assembly attempt from the current attempt alone. Stop if the link is unclear.
+Ignore intermediate artifacts, forks and rehearsals marked
 `tuna-rehearsal.txt`. A successful workflow alone does not authorize installation.
 
 For [direct install](#direct-install), use the matching summary and proof.
@@ -192,7 +220,7 @@ The development installer uses a directory named after the first ten commit digi
 **Linux x86-64 audit and portable use (development push).** Start in the root
 of a trusted checkout. Use Bash, GNU coreutils, unzip, Python 3, OpenSSL 3.5+
 and the authenticated GitHub CLI. Set `TUNA_PROOF` as above. From independent
-approval records set `REV` (full commit), `RUN` (numeric run ID), `ATTEMPT`,
+approval records set `REV` (full commit), `RUN` (numeric run ID), `ATTEMPT` (assembly),
 `ARTIFACT_ID` and `ARCHIVE_SHA` (outer ZIP, lowercase hex). Include the
 parentheses. The example keeps the download in a new private directory.
 
@@ -209,19 +237,38 @@ printf 'Download directory: %s\n' "$work"
 cd "$work"
 api=repos/seatrunk/tuna/actions
 gh api "$api/runs/$RUN" > run.json
+gh api "$api/runs/$RUN/attempts/$ATTEMPT" > attempt.json
+gh api "$api/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" > jobs.json
 gh api "$api/runs/$RUN/artifacts" > artifacts.json
 python3 -I - "$REV" "$RUN" "$ATTEMPT" "$ARTIFACT_ID" "$ARCHIVE_SHA" <<'PY'
 import json, pathlib, sys
 rev, run_id, attempt, artifact_id, archive_sha = sys.argv[1:]
 run = json.loads(pathlib.Path("run.json").read_text())
-if (run["repository"]["full_name"], run["path"], run["run_attempt"]) != (
-    "seatrunk/tuna", ".github/workflows/release.yml", int(attempt)):
+repo = run["repository"]
+if (repo["full_name"], run["head_repository"]["id"], run["path"]) != (
+    "seatrunk/tuna", repo["id"], ".github/workflows/release.yml") or int(attempt) > run["run_attempt"]:
     raise SystemExit("Unexpected workflow or attempt")
 if (run["id"], run["name"], run["event"], run["head_branch"], run["head_sha"],
     run["conclusion"]) != (int(run_id), "Release", "push", "development", rev, "success"):
     raise SystemExit("Unexpected run")
+producer = json.loads(pathlib.Path("attempt.json").read_text())
+fields = ("id", "workflow_id", "path", "event", "head_branch", "head_sha")
+if producer["run_attempt"] != int(attempt) or any(producer[k] != run[k] for k in fields):
+    raise SystemExit("Unexpected assembly attempt")
+jobs = json.loads(pathlib.Path("jobs.json").read_text())["jobs"]
+assembly, = [j for j in jobs if j["name"] == "assemble"]
+if "run_attempt" in assembly and assembly["run_attempt"] != producer["run_attempt"]:
+    raise SystemExit("Assembly belongs to another attempt")
+if (assembly["run_id"], assembly["head_sha"], assembly["conclusion"]) != (int(run_id), rev, "success"):
+    raise SystemExit("Unexpected assembly job")
 items = json.loads(pathlib.Path("artifacts.json").read_text())["artifacts"]
 artifact, = [a for a in items if a["name"] == "tuna-dev" and not a["expired"]]
+origin = artifact["workflow_run"]
+if (origin["id"], origin["repository_id"], origin["head_repository_id"],
+    origin["head_branch"], origin["head_sha"]) != (int(run_id), repo["id"], repo["id"], "development", rev):
+    raise SystemExit("Unexpected artifact origin")
+if not assembly["started_at"] <= artifact["created_at"] <= assembly["completed_at"]:
+    raise SystemExit("Artifact not created during the approved assembly")
 if artifact["id"] != int(artifact_id) or artifact["digest"] != "sha256:" + archive_sha:
     raise SystemExit("Unexpected artifact or archive digest")
 pathlib.Path("archive.sha256").write_text(artifact["digest"][7:] + "  candidate.zip\n")

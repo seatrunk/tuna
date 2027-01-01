@@ -20,7 +20,7 @@ _SH_CANDIDATE = r"""gh @API@ > actions.zip || fail 'Actions download failed'
 
 _PS_CANDIDATE = r'''$gh = New-Object System.Diagnostics.Process
     try {
-      $gh.StartInfo.FileName = (Get-Command gh.exe -CommandType Application).Source
+      $gh.StartInfo.FileName = Resolve-Application 'gh.exe'
       $gh.StartInfo.Arguments = '@API@'
       $gh.StartInfo.WorkingDirectory = $d
       $gh.StartInfo.UseShellExecute = $false
@@ -118,6 +118,11 @@ _PS = r'''& {
       throw 'Keep the proof separate from PATH, temporary files and the working directory'
     }
   }
+  function Resolve-Application($name) {
+    $app = Get-Command -Name $name -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    if (!$app.Path) { throw "Missing application: $name" }
+    return $app.Path
+  }
   function Confirm-Hash($file, $expected, $limit) {
     if ((Get-Item -LiteralPath $file).Length -gt $limit) { throw "Oversized file: $file" }
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -135,7 +140,7 @@ _PS = r'''& {
     }
     if ((Get-Item -LiteralPath "$d\tuna-v2.sig").Length -ne @SIGSIZE@) { throw 'Invalid signature size' }
     Confirm-Hash "$d\tuna-v2.txt" '@MANIFEST@' 16384
-    $openssl = (Get-Command openssl.exe -CommandType Application).Source
+    $openssl = Resolve-Application 'openssl.exe'
     $v = & $openssl version
     if ($LASTEXITCODE -ne 0 -or !($v -cmatch '^OpenSSL ([0-9]+\.[0-9]+)\.') -or [version]($Matches[1]) -lt [version]'3.5') {
       throw 'OpenSSL 3.5+ required'

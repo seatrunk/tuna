@@ -1,9 +1,18 @@
 # Verifying Tuna v2 distributions
 
-An eligible build produces an **unsigned** `tuna-v2.txt` in the separate `release-notes`
-artifact after uploading the distribution. A usable proof also needs the
-owner's detached binary signature `tuna-v2.sig` and the public key
-`tuna-mldsa87.pub.pem`. Keep these three files together, outside the distribution,
+An eligible build produces an **unsigned** manifest. A usable proof consists
+of `tuna-v2.txt`, the owner's detached binary signature `tuna-v2.sig` and
+the public key `tuna-mldsa87.pub.pem`.
+
+- **Candidate:** obtain `tuna-v2.txt` from the `release-notes` artifact of
+  the [approved assembly](installation.md#download-a-candidate). Obtain the
+  signature and public key from the owner after separate approval and offline signing.
+- **Release:** use **Assets** of the exact upstream release for all three
+  files. They are separate from the thirteen distribution files and available
+  over HTTPS without a GitHub account only if specifically authorized and
+  attached after offline signing. Publication does not attach proof automatically.
+
+Keep these three files together, outside the distribution,
 in a private local directory. Set `TUNA_PROOF` to its absolute path for direct
 installation. If the proof is unavailable or verification fails, stop.
 
@@ -11,7 +20,7 @@ Only `seatrunk/tuna` at `refs/heads/development` is eligible for a candidate
 manifest. A release must match its upstream tag. Forks and other rehearsal
 refs produce `tuna-rehearsal.txt` instead. Never sign or install a rehearsal.
 
-Use an independently trusted checkout, Python 3 and a trusted OpenSSL 3.5+
+Use an independently trusted checkout, Python 3 and [trusted OpenSSL 3.5+](installation.md#get-openssl)
 with ML-DSA-87 support. Run from the checkout root, never from a download.
 Trust the installer commands, verifier, shell, PATH and OpenSSL configuration
 independently of the package. Do not execute code from an artifact to verify
@@ -23,7 +32,31 @@ it. The verifier pins the SHA-256 of the public SubjectPublicKeyInfo in DER:
 
 Confirm this fingerprint with the owner through an independent channel. The
 [reference PEM](../packaging/tuna-mldsa87.pub.pem) is public. Replacing the
-downloaded PEM cannot change the approved fingerprint.
+downloaded PEM cannot change the approved fingerprint. Stop if the key does
+not match this independently confirmed pin.
+
+## Release attestations
+
+Download `tuna.sigstore.json` from the same release's **Assets** over HTTPS.
+Keep this bundle outside the distribution and proof directories. Before
+installation, use a trusted [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify)
+to check the setup ZIP against the bundle. Set `TAG` and `COMMIT` from the
+independently confirmed tag and full commit, `BUNDLE` to the bundle path and
+`FILE` to the downloaded ZIP path. For a full distribution, repeat for each
+of the thirteen files. Example for a POSIX shell:
+
+```sh
+gh attestation verify "$FILE" --repo seatrunk/tuna --bundle "$BUNDLE" \
+  --signer-workflow seatrunk/tuna/.github/workflows/release.yml \
+  --source-ref "refs/tags/$TAG" --source-digest "$COMMIT"
+```
+
+Require exit zero for each file and match the verified subject digest to
+the approved file. For direct install, check a separate copy of the ZIP and
+confirm its SHA-256 matches the setup pin in the reviewed command. The CLI
+may require authentication for verification, not for the HTTPS downloads.
+Stop on missing attestations or any mismatch. These checks complement the
+owner's signature; neither replaces the other.
 
 ## Verify offline
 
@@ -33,13 +66,13 @@ it does not establish that the build is the newest one.
 
 - **Candidate:** obtain the original Actions ZIP as a file, without automatic
   extraction. Confirm the repository `seatrunk/tuna`, branch `development`,
-  commit, run ID, attempt, artifact ID and outer ZIP SHA-256 against the
-  approved workflow run. Use the digest of the actual download, not the
+  commit, run ID, assembly attempt, artifact ID and outer ZIP SHA-256 against
+  the approved workflow run. `ATTEMPT` identifies the successful `assemble`
+  job, not a later `install` rerun. Use the digest of the actual download, not the
   setup ZIP digest. Do not repackage it.
 - **Release:** confirm the exact tag and its commit. Use a directory with
   just the thirteen original assets. Keep attestations, notes and proofs
-  elsewhere. Continue checking GitHub/Sigstore attestations where provided;
-  the new signature does not replace them.
+  elsewhere. Check the [GitHub/Sigstore attestations](#release-attestations).
 
 Set the variables in the applicable example to those independently checked
 values. Use lowercase hexadecimal for both commit (40 digits) and SHA-256

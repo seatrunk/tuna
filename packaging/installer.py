@@ -95,20 +95,30 @@ def installation_notes(identity: signatures.Identity, digest, manifest_sha):
                     f"Artifact `{identity.artifact}`. Requires an authenticated GitHub CLI with Actions read "
                     "access and `gh api --allow-escape-sequences`. "
                     "Use a copy of your plan. The artifact expires.")
+        proof = (f"Use the [approved assembly]({repo}/blob/{ref}/docs/installation.md#download-a-candidate) "
+                 f"(attempt `{identity.attempt}`), not a later install rerun. Get `release-notes/tuna-v2.txt` "
+                 "from that assembly and the detached `tuna-v2.sig` and `tuna-mldsa87.pub.pem` "
+                 "from the owner after separate approval and offline signing.")
     else:
         title = "Tuna " + source
         base = f"{repo}/releases/download/{source}"
         download = f"[**Download the setup ZIP for all platforms**]({base}/tuna-{source}-setup.zip) · [SHA-256]({base}/SHA256SUMS)"
+        proof = (f"Look in [Assets for {source}]({repo}/releases/tag/{source}) for `tuna-v2.txt`, "
+                 "the owner's `tuna-v2.sig` and `tuna-mldsa87.pub.pem`, separate from the thirteen distribution files. "
+                 "They are available over HTTPS without a GitHub account only if specifically authorized "
+                 "and attached after offline signing. The workflow does not attach them. "
+                 f"[Check the release attestations with `gh`]({repo}/blob/{ref}/docs/signatures.md#release-attestations).")
     return rf"""## Install {title}
 
 {download}
 
 **Before installing** · If the accompanying file is `tuna-rehearsal.txt`,
 these commands are for tests only. Do not install. Otherwise confirm the source, commands, digests
-and commit `{commit}` independently. Check release attestations where provided.
-Use a trusted terminal, PATH, private temporary directory and OpenSSL 3.5+ with ML-DSA-87.
-The build produces an **unsigned** `tuna-v2.txt`. You also need the owner's detached
-`tuna-v2.sig` and `tuna-mldsa87.pub.pem`. [Check the public key fingerprint independently]({repo}/blob/{ref}/docs/signatures.md).
+and commit `{commit}` independently. Use a trusted terminal, PATH, private temporary
+directory and [OpenSSL 3.5+ with ML-DSA-87]({repo}/blob/{ref}/docs/installation.md#get-openssl).
+
+**Proof** · The workflow produces an unsigned manifest. {proof}
+[Match the public key to the independently confirmed fingerprint]({repo}/blob/{ref}/docs/signatures.md).
 Keep these three files together outside the download, checkout and installation.
 Set `TUNA_PROOF` to that directory's absolute local path, for example
 `export TUNA_PROOF="$HOME/Tuna proof"` or `$env:TUNA_PROOF = "$HOME\Tuna proof"`.
@@ -150,7 +160,7 @@ python packaging/direct.py {arguments} --dir "$env:TUNA_INSTALL_DIR"
 
 **Offline** · First [verify the full distribution and detached proof]({repo}/blob/{ref}/docs/signatures.md#verify-offline)
 with the trusted verifier and this build's exact identity. Use the original Actions
-ZIP or all thirteen release assets, not just the setup ZIP. Only after success,
+ZIP or all thirteen distribution assets, not just the setup ZIP. Only after success,
 extract the verified setup ZIP into a new private folder and open the folder containing `INSTALL.txt`.
 On Windows double-click `install.cmd`. On Linux or macOS run `sh install.sh`.
 

@@ -155,6 +155,7 @@ jobs:
     outputs:
       checksums: ${{ steps.verify.outputs.checksums }}
       notes: ${{ steps.commands.outputs.notes }}
+      assembly_attempt: ${{ steps.commands.outputs.assembly_attempt }}
       artifact_id: ${{ steps.archive.outputs.artifact-id }}
       archive_sha: ${{ steps.commands.outputs.archive_sha }}
     steps:
@@ -217,6 +218,7 @@ jobs:
           fi
           pin=$(sha256sum "dist/tuna-$TUNA_VERSION-setup.zip" | cut -d' ' -f1)
           python3 packaging/installer.py "$source_id" "$pin" "$GITHUB_SHA" "${origin[@]}" > release-notes.md
+          echo "assembly_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           if [[ -s tuna-rehearsal.txt ]]; then
             test ! -e tuna-v2.txt
             echo 'manifest=tuna-rehearsal.txt' >> "$GITHUB_OUTPUT"
@@ -263,6 +265,7 @@ jobs:
     env:
       TUNA_VERSION: ${{ needs.prepare.outputs.version }}
       PLATFORM: ${{ matrix.platform }}
+      ASSEMBLY_ATTEMPT: ${{ needs.assemble.outputs.assembly_attempt }}
       ARTIFACT_ID: ${{ needs.assemble.outputs.artifact_id }}
       ARCHIVE_SHA: ${{ needs.assemble.outputs.archive_sha }}
     steps:

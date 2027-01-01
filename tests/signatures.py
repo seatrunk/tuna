@@ -4,6 +4,7 @@ from dataclasses import astuple, replace
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -35,9 +36,25 @@ def reject(function, *args, **kwargs):
     raise AssertionError(f"Unexpected acceptance by {function.__name__}")
 
 
+def candidate_identity(env, archive):
+    # A rerun of install can reuse a successful assembly from an earlier attempt.
+    attempt, current = env["ASSEMBLY_ATTEMPT"], env["GITHUB_RUN_ATTEMPT"]
+    if not all(re.fullmatch(r"[1-9][0-9]*", value) for value in (attempt, current)) or int(attempt) > int(current):
+        raise ValueError("Invalid assembly or run attempt")
+    return sig.Identity("run-" + env["GITHUB_RUN_ID"], env["GITHUB_SHA"], attempt, env["ARTIFACT_ID"], archive)
+
+
 def check_identity():
     commit = "a" * 40
     candidate = sig.Identity("run-42", commit, "3", "17", "b" * 64)
+    rerun = dict(GITHUB_RUN_ID="42", GITHUB_SHA=commit, ARTIFACT_ID="17",
+                 ASSEMBLY_ATTEMPT="1", GITHUB_RUN_ATTEMPT="2")
+    require(candidate_identity(rerun, candidate.archive) == replace(candidate, attempt="1"),
+            "Install rerun changed the assembly identity")
+    reject(candidate_identity, dict(rerun, ASSEMBLY_ATTEMPT="3"), candidate.archive)
+    for field in ("ASSEMBLY_ATTEMPT", "GITHUB_RUN_ATTEMPT"):
+        for bad in ("", "0", "01", "+1", "1\n", "\u0661"):
+            reject(candidate_identity, dict(rerun, **{field: bad}), candidate.archive)
     release = sig.Identity("v2.0.0", commit, "-", "-", "-")
     for identity, channel, version, ref in (
         (candidate, "candidate", "dev", "refs/heads/development"),
@@ -68,8 +85,7 @@ def check_identity():
 def workflow_manifest():
     version, commit = os.environ["TUNA_VERSION"], os.environ["GITHUB_SHA"]
     if version == "dev":
-        identity = sig.Identity("run-" + os.environ["GITHUB_RUN_ID"], commit, os.environ["GITHUB_RUN_ATTEMPT"],
-                                os.environ["ARTIFACT_ID"], os.environ["ARCHIVE_SHA"])
+        identity = candidate_identity(os.environ, os.environ["ARCHIVE_SHA"])
     else:
         identity = sig.Identity(version, commit, "-", "-", "-")
     lines = sorted(DIST.iterdir(), key=lambda p: p.name)

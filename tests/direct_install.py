@@ -76,7 +76,10 @@ using System.Reflection;
 public class LocalTransport {
     static string Var(string name) { return Environment.GetEnvironmentVariable(name); }
     public static int Main(string[] args) {
-        string tool = Path.GetFileNameWithoutExtension(Assembly.GetExecutingAssembly().Location).ToLowerInvariant();
+        string exe = Assembly.GetExecutingAssembly().Location;
+        if (!String.Equals(Path.GetDirectoryName(exe), Var("TEST_TOOLS"), StringComparison.OrdinalIgnoreCase))
+            return 9;
+        string tool = Path.GetFileNameWithoutExtension(exe).ToLowerInvariant();
         File.AppendAllText(Var("TEST_LOG"), tool);
         string file = Var("TEST_PAYLOAD");
         if (tool == "gh") {
@@ -127,6 +130,13 @@ def local_environment(work, proof):
     if WINDOWS:
         invoke([*POWERSHELL, WINDOWS_TRANSPORT], work, env)
         shutil.copyfile(tools / "gh.exe", tools / "curl.exe")
+        # Guarantee multiple matches even with just one OpenSSL and no GitHub CLI.
+        # Copies outside TEST_TOOLS always fail, without contacting the network.
+        decoys = work / "other tools"
+        decoys.mkdir()
+        for name in ("openssl.exe", "gh.exe"):
+            shutil.copyfile(tools / "gh.exe", decoys / name)
+        env["PATH"] += os.pathsep + str(decoys)
     else:
         for name in ("gh", "curl"):
             tool = tools / name
@@ -310,6 +320,9 @@ def exercise(work, copy, proof, env, build, folder, payload):
     run(b"Invalid signature", approved=digest(message), agent=True)
     message.write_bytes(original)
     run(b"openssl.exe" if WINDOWS else b"OpenSSL 3.5", PATH=without_verifier(work, env))
+    if WINDOWS:
+        # A broken first verifier must not be skipped in favor of a later one.
+        run(b"OpenSSL 3.5+ required", PATH=str(work / "other tools") + os.pathsep + env["PATH"])
     run(b"TUNA_PROOF", TUNA_PROOF="relative")
     run(b"Wrong setup record", pin="0" * 64, agent=True)
     different = ("a" if COMMIT[0] != "a" else "b") + COMMIT[1:]
@@ -372,8 +385,7 @@ def main():
         # the disposable proof to the exact local envelope and the real run.
         folder = dist_for(work, "dev")
         payload = work / "actions.zip"
-        candidate = sig.Identity("run-" + os.environ["GITHUB_RUN_ID"], COMMIT, os.environ["GITHUB_RUN_ATTEMPT"],
-                                 os.environ["ARTIFACT_ID"], actions_zip(folder, payload))
+        candidate = checks.candidate_identity(os.environ, actions_zip(folder, payload))
         exercise(work, copy, proof, env, candidate, folder, payload)
 
         tag = VERSION if VERSION != "dev" else "v2.0.0"
