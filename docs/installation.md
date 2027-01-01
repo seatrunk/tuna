@@ -5,6 +5,41 @@ The C17 candidate targets `v2.0.0`. Keep both executables in separate
 directories and select one by its full path while checking an upgrade.
 The CLI needs no service, language runtime installation or network access.
 
+## Direct install
+
+1. **Choose the build.** For a candidate, [check the commit and workflow](#download-a-candidate)
+   and open the successful **Release** run summary. Look for **Install Tuna
+   candidate**. For v2.0.0 after publication, open the exact version in
+   [GitHub Releases](https://github.com/seatrunk/tuna/releases). Earlier
+   releases have no setup ZIP.
+2. **Copy one block.** In **Direct install**, use the copy button for your
+   system. Paste the entire block into a regular terminal. No administrator
+   access or manual extraction is needed.
+3. **Check the result.** Run the full-path version command below that block.
+   Confirm the version, commit and platform. To use the short command
+   `tuna version`, follow the PATH instructions for [Windows](#windows)
+   or [Linux and macOS](#linux-and-macos).
+
+| Host | Terminal | Published release download | Both channels |
+| --- | --- | --- | --- |
+| Windows x64 or ARM64 | PowerShell | `curl.exe` | Built-in Windows PowerShell and .NET ZIP support |
+| Linux x86-64 or ARM64 | sh or Bash | `curl` | `unzip`, `sha256sum` or `shasum`, local hard links |
+| macOS 13+ Intel or Apple Silicon | zsh, sh or Bash | `curl` | `unzip`, `shasum`, local hard links |
+
+**Candidate only.** The command uses an authenticated [GitHub CLI](https://cli.github.com/manual/gh_run_download)
+to fetch the exact run's artifact. Artifacts expire. A published version
+uses HTTPS without a GitHub account. Each block contains a specific setup
+ZIP SHA-256. The command checks it before unpacking and the bundled
+installer checks the selected binary. Trust the source of the command
+and digest. Stop on any mismatch. Keep OS protections in place and see
+[first launch](#first-launch-and-os-prompts) for prompts.
+
+The command cleans up the temporary download. It leaves shell settings
+and other versions untouched. Set `TUNA_INSTALL_DIR` to an absolute private
+directory before installing side by side. Keep the offline ZIP if you
+want the example and notices locally. [Agents and CI](agents.md) can
+pin the version and hash, disable prompts and capture JSON in one call.
+
 ## Install from one ZIP
 
 The easiest option for the upcoming release is **`tuna-v2.0.0-setup.zip`**.

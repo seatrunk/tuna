@@ -18,7 +18,7 @@ jobs:
     outputs:
       version: ${{ steps.source.outputs.version }}
       epoch: ${{ steps.source.outputs.epoch }}
-      notes: ${{ steps.source.outputs.notes }}
+      changes: ${{ steps.source.outputs.changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,18 +41,16 @@ jobs:
           if [[ "$version" != dev ]]; then
             build/releasecheck --tag "$GITHUB_REF_NAME" --changelog CHANGELOG.md > changes.md
             test -s changes.md
-            python3 packaging/installer.py "$GITHUB_REF_NAME" > release-notes.md
-            cat changes.md >> release-notes.md
-            echo "notes=$(sha256sum release-notes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+            echo "changes=$(sha256sum changes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "epoch=$(git show -s --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Preserve checked tag notes
+      - name: Preserve checked changelog section
         if: steps.source.outputs.version != 'dev'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-notes
-          path: release-notes.md
+          name: release-changes
+          path: changes.md
           if-no-files-found: error
           retention-days: 7
 
@@ -156,6 +154,7 @@ jobs:
       contents: read
     outputs:
       checksums: ${{ steps.verify.outputs.checksums }}
+      notes: ${{ steps.commands.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,6 +163,12 @@ jobs:
         with:
           pattern: candidate-*
           path: incoming
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.prepare.outputs.version != 'dev'
+        with:
+          name: release-changes
+          path: changes
           digest-mismatch: error
       - name: Verify all five files, assemble the SPDX SBOM, provenance and SHA256SUMS
         id: verify
@@ -179,12 +184,41 @@ jobs:
           cd dist
           sha256sum --strict --check SHA256SUMS
           echo "checksums=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Pin direct installs to the exact assembled setup ZIP
+        id: commands
+        shell: bash
+        env:
+          TUNA_VERSION: ${{ needs.prepare.outputs.version }}
+          CHANGES_SHA: ${{ needs.prepare.outputs.changes }}
+        run: |
+          set -euo pipefail
+          source_id=$TUNA_VERSION
+          if [[ "$TUNA_VERSION" == dev ]]; then
+            source_id="run-$GITHUB_RUN_ID"
+          else
+            printf '%s  %s\n' "$CHANGES_SHA" changes/changes.md | sha256sum --strict --check -
+          fi
+          pin=$(sha256sum "dist/tuna-$TUNA_VERSION-setup.zip" | cut -d' ' -f1)
+          python3 packaging/installer.py "$source_id" "$pin" "$GITHUB_SHA" > release-notes.md
+          if [[ "$TUNA_VERSION" != dev ]]; then
+            cat changes/changes.md >> release-notes.md
+          fi
+          echo "notes=$(sha256sum release-notes.md | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tuna-${{ needs.prepare.outputs.version }}
           path: dist/
           if-no-files-found: error
           retention-days: 14
+      - name: Show candidate commands on the run page
+        if: needs.prepare.outputs.version == 'dev'
+        run: cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
   install:
     name: Install on ${{ matrix.platform }}
@@ -212,18 +246,26 @@ jobs:
           name: tuna-${{ needs.prepare.outputs.version }}
           path: dist
           digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
+          digest-mismatch: error
       - name: Verify the assembled ZIP and install into a fresh user directory
         env:
           TUNA_VERSION: ${{ needs.prepare.outputs.version }}
           PLATFORM: ${{ matrix.platform }}
           SUMS_SHA: ${{ needs.assemble.outputs.checksums }}
+          NOTES_SHA: ${{ needs.assemble.outputs.notes }}
         shell: bash
         run: |
           set -eu
           if [[ "$RUNNER_OS" == Windows ]]; then
             python tests/install.py
+            python tests/direct_install.py
           else
             python3 tests/install.py
+            python3 tests/direct_install.py
           fi
 
   # No checkout, compilation or execution of downloaded programs in this job.
@@ -258,7 +300,7 @@ jobs:
       - name: Recheck the tag, extracted notes and complete package before signing
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES_SHA: ${{ needs.prepare.outputs.notes }}
+          NOTES_SHA: ${{ needs.assemble.outputs.notes }}
           SUMS_SHA: ${{ needs.assemble.outputs.checksums }}
         shell: bash
         run: |

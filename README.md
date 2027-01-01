@@ -19,6 +19,7 @@
   <a href="#why-tuna">Why Tuna?</a> ·
   <a href="#quickstart-60-seconds">Quickstart</a> ·
   <a href="docs/installation.md">Install</a> ·
+  <a href="docs/agents.md">Agents &amp; CI</a> ·
   <a href="docs/migration.md">Upgrade</a> ·
   <a href="docs/examples.md">Examples</a> ·
   <a href="#reference">Reference</a> ·
@@ -77,7 +78,16 @@ SPEC.md + tasks.json
 
 ### 1. Install
 
-For **v2.0.0**, download **`tuna-v2.0.0-setup.zip`** from
+**[Install directly from a terminal](docs/installation.md#direct-install)** ·
+Copy one block for your system. It downloads the setup ZIP, verifies it and
+installs the correct executable for your account. For a candidate, use the
+summary of a successful **Release** workflow on the reviewed commit.
+Once v2.0.0 ships, use the commands on its GitHub release page.
+
+**[Agents and CI](docs/agents.md)** · Pin the build and checksum, choose a
+private directory and receive the installed version as JSON.
+
+**Offline installation** · For **v2.0.0**, download **`tuna-v2.0.0-setup.zip`** from
 [Releases](https://github.com/seatrunk/tuna/releases) once published.
 One ZIP covers all six platforms. No compiler, package manager or administrator
 access is needed. The current [development build](docs/installation.md#download-a-candidate)

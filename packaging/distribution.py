@@ -251,7 +251,7 @@ def assemble(incoming, out):
     write_json(out / "SBOM.spdx.json", sbom(reports))
     inputs = ("CMakeLists.txt", "packaging/distribution.py", ".github/scripts/package-windows.ps1",
               ".github/scripts/package-linux.sh", ".github/workflows/release.yml",
-              "tests/distribution.py", "tests/install.py", "third_party/yyjson/SHA256SUMS", *installer.INPUTS)
+              "tests/distribution.py", "tests/install.py", "tests/direct_install.py", "third_party/yyjson/SHA256SUMS", *installer.INPUTS)
     write_json(out / "PROVENANCE.json", {
         "repository": SOURCE, "revision": COMMIT, "version": VERSION, "sourceDateEpoch": EPOCH,
         "inputs": {name: sha(ROOT / name) for name in inputs}, "artifacts": reports,

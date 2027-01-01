@@ -190,7 +190,10 @@ class Workflows(unittest.TestCase):
         self.assertIn("packaging/distribution.py build", jobs["build"]["steps"])
         self.assertIn("tests/distribution.py", jobs["macos-smoke"]["steps"])
         self.assertIn("packaging/distribution.py assemble", jobs["assemble"]["steps"])
-        self.assertIn("packaging/installer.py", prepare)
+        self.assertIn("packaging/installer.py", jobs["assemble"]["steps"])
+        self.assertIn("needs.prepare.outputs.changes", jobs["assemble"]["steps"])
+        self.assertIn("tests/direct_install.py", jobs["install"]["steps"])
+        self.assertIn("needs.assemble.outputs.notes", jobs["install"]["steps"])
         self.assertIn("assemble", dependencies(jobs["install"]))
         self.assertIn("tests/install.py", jobs["install"]["steps"])
         self.assertIn("needs.assemble.outputs.checksums", jobs["install"]["steps"])
@@ -211,7 +214,7 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("actions/checkout@", steps)
         self.assertIn("subject-path: dist/*", steps)
         self.assertIn("needs.assemble.outputs.checksums", steps)
-        self.assertIn("needs.prepare.outputs.notes", steps)
+        self.assertIn("needs.assemble.outputs.notes", steps)
         self.assertIn("tuna.sigstore.json", steps)
         self.assertIn("tuna-$GITHUB_REF_NAME-setup.zip", steps)
         self.assertIn("--verify-tag", steps)
@@ -311,12 +314,17 @@ class SourceTree(unittest.TestCase):
         tag = "v" + match(r"^project\(tuna VERSION (\d+\.\d+\.\d+) LANGUAGES C\)$",
                           read("CMakeLists.txt"))
         output = subprocess.check_output(
-            [sys.executable, ROOT / "packaging/installer.py", tag], encoding="utf-8", cwd=ROOT,
+            [sys.executable, ROOT / "packaging/installer.py", tag, "a" * 64, "b" * 40], encoding="utf-8", cwd=ROOT,
             env=dict(os.environ, PYTHONIOENCODING="ascii"))
         base = f"https://github.com/seatrunk/tuna/releases/download/{tag}"
         self.assertIn(f"({base}/tuna-{tag}-setup.zip)", output)
         self.assertIn(f"({base}/SHA256SUMS)", output)
-        for doc in ("installation", "migration"):
+        self.assertEqual(output.count("a" * 64), 4)
+        self.assertEqual(output.count(f"{base}/tuna-{tag}-setup.zip"), 3)
+        self.assertNotIn("gh run download", output)
+        self.assertIn('sh "$d/setup/tuna-' + tag + '/install.sh"', output)
+        self.assertIn("--no-pause", output)
+        for doc in ("installation", "migration", "agents"):
             self.assertIn(f"/blob/{tag}/docs/{doc}.md)", output)
         for entry in ("install.cmd", "sh install.sh", "INSTALL.txt", "tuna version"):
             self.assertIn(entry, output)

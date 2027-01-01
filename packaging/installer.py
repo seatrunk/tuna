@@ -6,10 +6,12 @@ import re
 import sys
 import zipfile
 
+import direct
+
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "packaging/setup"
-INPUTS = ("packaging/installer.py", "packaging/setup/install.cmd", "packaging/setup/install.sh",
+INPUTS = ("packaging/installer.py", "packaging/direct.py", "packaging/setup/install.cmd", "packaging/setup/install.sh",
           "packaging/setup/INSTALL.txt", "examples/demo/SPEC.md", "examples/demo/tasks.json")
 
 
@@ -59,25 +61,69 @@ def create(out, version, commit, reports, notices):
     write_archive(out / f"tuna-{version}-setup.zip", "tuna-" + version, files)
 
 
-def installation_notes(tag):
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
-        raise ValueError("Expected a release version")
-    base = "https://github.com/seatrunk/tuna/releases/download/" + tag
-    return f"""## Install Tuna {tag}
+def installation_notes(source, digest, commit):
+    unix, windows = direct.commands(source, digest)
+    if not re.fullmatch(r"[a-f0-9]{40}", commit):
+        raise ValueError("Expected a full revision")
+    repo = "https://github.com/seatrunk/tuna"
+    dev = source.startswith("run-")
+    ref = commit if dev else source
+    folder = f"dev-{commit[:10]}" if dev else ""
+    posix = f".local/share/tuna/{folder}/bin" if dev else ".local/bin"
+    win = "Programs\\Tuna" + ("\\" + folder if dev else "") + "\\bin"
+    if dev:
+        title = f"Tuna candidate `{commit[:10]}`"
+        download = (f"[Workflow artifact]({repo}/actions/runs/{source[4:]}) · "
+                    "Requires an authenticated GitHub CLI with Actions read access. "
+                    "Use a copy of your plan. The artifact expires.")
+    else:
+        title = "Tuna " + source
+        base = f"{repo}/releases/download/{source}"
+        download = f"[**Download the setup ZIP for all platforms**]({base}/tuna-{source}-setup.zip) · [SHA-256]({base}/SHA256SUMS)"
+    return rf"""## Install {title}
 
-[**Download the setup ZIP for all platforms**]({base}/tuna-{tag}-setup.zip) · [SHA-256]({base}/SHA256SUMS)
+{download}
 
-Verify the ZIP, extract it, then open the folder containing `INSTALL.txt`.
-The installer works offline, selects the native program and keeps existing files.
+**Direct install** · Copy one complete block into a regular user terminal.
+It downloads the package, checks the ZIP before extraction and installs the native executable.
+A different existing copy is kept. [Agent instructions]({repo}/blob/{ref}/docs/agents.md)
 
-- **Windows x64 or ARM64** — double-click `install.cmd`.
-- **Linux or macOS** — run `sh install.sh` in that folder.
+**Linux or macOS 13+** · Paste into sh, Bash or zsh with unzip installed.
 
-Follow the PATH instructions in `INSTALL.txt` and run `tuna version`.
-[Installation and troubleshooting](https://github.com/seatrunk/tuna/blob/{tag}/docs/installation.md) · [Upgrade from v1](https://github.com/seatrunk/tuna/blob/{tag}/docs/migration.md)
+```sh
+{unix}
+```
+
+Run `"$HOME/{posix}/tuna" version` to check the default installation.
+
+**Windows x64 or ARM64** · Paste into PowerShell.
+
+```powershell
+{windows}
+```
+
+Run `& "$env:LOCALAPPDATA\{win}\tuna.exe" version` to check the default installation.
+
+**Agents** · From a trusted checkout of [this commit]({repo}/tree/{commit}), set
+`TUNA_INSTALL_DIR` to an absolute private directory. Use Python 3 on the host.
+
+```sh
+python3 packaging/direct.py {source} {digest} --dir "$TUNA_INSTALL_DIR"
+```
+
+```powershell
+python packaging/direct.py {source} {digest} --dir "$env:TUNA_INSTALL_DIR"
+```
+
+**Offline** · Verify the ZIP, extract it, then open the folder containing `INSTALL.txt`.
+On Windows double-click `install.cmd`. On Linux or macOS run `sh install.sh`.
+
+For permanent PATH instructions and `tuna version`, see
+[Installation and troubleshooting]({repo}/blob/{ref}/docs/installation.md) · [Upgrade from v1]({repo}/blob/{ref}/docs/migration.md)
 
 """
 
 
 if __name__ == "__main__":
-    sys.stdout.buffer.write(installation_notes(sys.argv[1]).encode("utf-8"))
+    source, digest, commit = sys.argv[1:]
+    sys.stdout.buffer.write(installation_notes(source, digest, commit).encode("utf-8"))

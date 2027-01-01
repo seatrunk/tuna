@@ -56,6 +56,24 @@ and exercise repeat installs, damaged inputs and existing files. Publication
 requires all six jobs. A tagged release's notes start with the link to the
 setup ZIP. The release attestation covers it as well as the raw binaries.
 
+## Direct install and automation
+
+The assembly job computes the setup ZIP digest after the reproducibility
+comparison. It renders a Unix and a PowerShell command with that pin and
+either the exact Actions run ID or the exact tag URL. A candidate's run
+summary contains the commands. A tag's notes include the same commands
+followed by the verified changelog section. Publication checks the notes
+digest and the package manifest before signing. No installation runs in
+the publishing job.
+
+The six native jobs compare the received notes with a fresh rendering
+from the checkout. They run the trusted templates with local download
+fixtures. They cover successful and failed transfers, digest mismatch,
+repeat installs and preservation of existing files. A development push
+also checks the [agent helper](../docs/agents.md) and its JSON stdout.
+The fixtures exercise the release URL and ZIP layout before a tag exists.
+They cannot demonstrate availability of an unpublished URL.
+
 ## Publication boundary
 
 A push to `development` runs CI separately. Check CI, Release and Performance
