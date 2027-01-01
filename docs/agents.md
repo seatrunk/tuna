@@ -6,54 +6,59 @@ or a write. Tuna never runs verification commands.
 
 ## Install a specific build
 
-**First choose the input.** Use the exact version, full commit, platform and
-setup ZIP SHA-256 approved for the job. Keep these pins in the calling
-project. Do not select the newest run, scrape arbitrary shell text or fall
-back to a different version. The C17 target is `v2.0.0`. Until publication,
-only the candidate path below is available for that target.
+**Require proof for v2.** Set `TUNA_PROOF` to an absolute private directory
+containing `tuna-v2.txt`, the owner's `tuna-v2.sig` and `tuna-mldsa87.pub.pem`.
+Independently confirm the [pinned fingerprint](signatures.md). Keep proof
+outside PATH, temporary files, checkout, downloads and installation. Stop on
+missing proof, expired artifact or any mismatch. Never sign, substitute a key,
+select the newest build or fall back to another version.
 
-| Source | First argument | ZIP hash to pin |
+**Pin the job inputs.** Approve the target platform and compare the release
+page or **Release** run summary with trusted records. Keep these values in
+the calling project, not in the download. Use lowercase hexadecimal for the
+40-digit `COMMIT` and all 64-digit SHA-256 digests.
+
+| Source | `SOURCE_ID` | `ATTEMPT`, `ARTIFACT_ID`, `ARCHIVE_SHA` |
 | --- | --- | --- |
-| [Published release](https://github.com/seatrunk/tuna/releases) with a setup ZIP | Exact tag such as `v2.0.0` | Row for `tuna-v2.0.0-setup.zip` in the release's `SHA256SUMS` |
-| [Development candidate](installation.md#download-a-candidate) | `run-` followed by the **Release** workflow run ID | Row for `tuna-dev-setup.zip` in the assembled `tuna-dev` artifact |
+| [Published release](https://github.com/seatrunk/tuna/releases) | Exact tag such as `v2.0.0`; verify tag, commit and release attestations | Literal `-` for each of the three arguments |
+| [Development candidate](installation.md#download-a-candidate) | `run-` followed by the approved **Release** run ID | Run attempt, assembled `tuna-dev` artifact ID and original Actions ZIP SHA-256 |
 
-The Actions artifact digest and the executable digest refer to different
-files. The helper takes the inner **setup ZIP** digest, 64 lowercase hex
-characters. Verify the run and full revision before trusting its pins.
-A candidate needs an authenticated GitHub CLI with read access to Actions.
-An expired artifact is an installation failure. Releases use HTTPS and
-need no GitHub account. Do not include credentials in a command.
+Set `SETUP_SHA256` to the inner setup ZIP digest in `SHA256SUMS`, not the
+Actions ZIP or executable digest. Set `MANIFEST_SHA` to the approved digest
+of the exact bytes of `tuna-v2.txt`. A candidate needs authenticated
+`gh api --allow-escape-sequences` with Actions read access. Releases use
+HTTPS without a GitHub account. Never include credentials in a command.
 
-**From a trusted checkout**, use Python 3 and the native tools in the
-[direct install guide](installation.md#direct-install). The single file
-[`packaging/direct.py`](../packaging/direct.py) also works on its own.
-No Python package installation is needed. The release page or the
-candidate's run summary supplies the exact command and pins. For an
-orchestrator, pass this argument vector with shell expansion disabled.
+**From a trusted checkout**, use Python 3, OpenSSL 3.5+ with ML-DSA-87 and
+the [native tools](installation.md#direct-install). Keep
+[`packaging/direct.py`](../packaging/direct.py) and [`signatures.py`](../packaging/signatures.py)
+together. Use an absolute private `TUNA_INSTALL_DIR` per build and platform.
+Pass this argument vector with shell expansion disabled:
 
 ```text
-[python, "packaging/direct.py", source, setup_sha256, "--dir", absolute_private_bin_directory]
+[python, "packaging/direct.py", source_id, setup_sha256, commit, attempt, artifact_id, archive_sha, manifest_sha, "--dir", absolute_private_bin_directory]
 ```
 
-On Linux or macOS, supply `SOURCE_ID`, `SETUP_SHA256` and an absolute,
-private `TUNA_INSTALL_DIR` in the job environment. Use a separate directory
-for each version, commit and platform.
+Linux or macOS:
 
 ```sh
-python3 packaging/direct.py "$SOURCE_ID" "$SETUP_SHA256" --dir "$TUNA_INSTALL_DIR"
+python3 packaging/direct.py "$SOURCE_ID" "$SETUP_SHA256" "$COMMIT" \
+  "$ATTEMPT" "$ARTIFACT_ID" "$ARCHIVE_SHA" "$MANIFEST_SHA" --dir "$TUNA_INSTALL_DIR"
 ```
 
 On Windows use PowerShell with the same environment variables.
 
 ```powershell
-python packaging/direct.py $env:SOURCE_ID $env:SETUP_SHA256 --dir $env:TUNA_INSTALL_DIR
+python packaging/direct.py $env:SOURCE_ID $env:SETUP_SHA256 $env:COMMIT `
+  $env:ATTEMPT $env:ARTIFACT_ID $env:ARCHIVE_SHA $env:MANIFEST_SHA --dir $env:TUNA_INSTALL_DIR
 ```
 
-Without Python, set `TUNA_INSTALL_DIR`, use the reviewed native block from
-the same release or run and check the installed executable as below.
-For an offline host, transfer the verified ZIP and follow the
-[offline instructions](installation.md#install-from-one-zip). Windows
-automation should use `cmd.exe /d /c .\install.cmd --no-pause`.
+Without Python, use the reviewed native block with both directories set;
+never scrape shell text. Both direct paths check proof before download and
+each ZIP before extraction. Offline, transfer the original Actions ZIP or
+all thirteen release assets and the separate proof. [Verify on the target](signatures.md#verify-offline)
+before [extracting or running setup](installation.md#install-from-one-zip).
+On Windows use `cmd.exe /d /c .\install.cmd --no-pause` only after verification.
 
 ## Verify the result
 

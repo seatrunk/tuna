@@ -1,12 +1,17 @@
 Tuna @VERSION@   |   @COMMIT@
 ========================================
 @NOTICE@
-Extract the whole ZIP to a new folder. The installer works offline and
-copies one executable for your account. No administrator access needed.
-It verifies the selected executable's SHA-256, keeps existing files and
-leaves your PATH and shell settings alone. Verify the downloaded ZIP
-against the separate SHA256SUMS supplied with the release or candidate.
-The manifest inside the ZIP covers the individual extracted files.
+STOP unless you verified the original Actions ZIP or all 13 release assets
+with the owner's detached ML-DSA-87 proof BEFORE extraction. Checksums alone
+are not enough. If you skipped verification, do not run anything here.
+Use Python 3 and OpenSSL 3.5+ from a trusted environment. Follow:
+  https://github.com/seatrunk/tuna/blob/@COMMIT@/docs/signatures.md
+
+Extract the verified setup ZIP to a new private folder. The installer
+works offline and copies one executable for your account. No administrator
+access needed. It checks the selected executable's SHA-256, keeps existing
+files and leaves PATH and shell settings alone. The inner SHA256SUMS covers
+the individual extracted files.
 
 WINDOWS x64 or ARM64
   Double-click install.cmd. It uses Windows PowerShell.

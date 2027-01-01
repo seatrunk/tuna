@@ -1,8 +1,10 @@
 # Distribution
 
 The CMake project targets `v2.0.0`. The untagged artifact is called `tuna-dev`.
-Identify the exact build by commit, workflow run, artifact digest and executable
-SHA-256. See [installation](../docs/installation.md) for verification commands.
+Identify the exact build by commit, workflow run and attempt, artifact ID,
+archive digest and executable SHA-256. Every v2 download requires the owner's
+[detached ML-DSA-87 proof](../docs/signatures.md). A successful build or a
+matching checksum alone does not authenticate a download.
 
 The [release workflow](../.github/workflows/release.yml) builds the following
 development candidates on a push to `development`. It never publishes that push.
@@ -28,13 +30,20 @@ contract suite runs against each candidate. The assembled `tuna-dev` artifact
 includes all five binaries, license texts, an SPDX 2.3 SBOM, a build record
 (`PROVENANCE.json`) and `SHA256SUMS`.
 
-For an extracted candidate on Linux, run `sha256sum --strict --check SHA256SUMS`.
+Before extracting a candidate, [verify the original Actions ZIP](../docs/signatures.md#verify-offline)
+with the approved identity and proof. Then on Linux run `sha256sum --strict --check SHA256SUMS`.
 On macOS use `shasum -a 256 -c SHA256SUMS`. On Windows use
 `Get-FileHash -Algorithm SHA256` on each file and compare the results with the
 manifest. Set the executable bit on the selected Unix file after extraction if
 needed. The build record identifies the exact revision and tool versions.
 
 ## Offline setup
+
+Use a trusted checkout, Python 3 and OpenSSL 3.5+ to
+[authenticate the full distribution](../docs/installation.md#verify-the-download).
+Keep the proof separate. Do not extract, install or run portable binaries if
+verification fails or proof is missing. The bundled scripts check integrity,
+not the owner's signature.
 
 The assembled artifact also contains `tuna-dev-setup.zip`. A tag such as
 `v2.0.0` produces `tuna-v2.0.0-setup.zip` with the same layout. The outer
@@ -58,17 +67,25 @@ setup ZIP. The release attestation covers it as well as the raw binaries.
 
 ## Direct install and automation
 
-The assembly job computes the setup ZIP digest after the reproducibility
-comparison. It renders a Unix and a PowerShell command with that pin and
-either the exact Actions run ID or the exact tag URL. A candidate's run
-summary contains the commands. A tag's notes include the same commands
-followed by the verified changelog section. Publication checks the notes
-digest and the package manifest before signing. No installation runs in
-the publishing job.
+After the reproducibility check and artifact upload, assembly writes the
+unsigned `tuna-v2.txt` in the separate `release-notes` artifact for eligible
+builds. It binds the exact tag or run identity to all thirteen files. Only
+the owner can authorize a build by signing offline. No official signature
+is produced by Actions.
+
+The candidate summary or release notes provide Unix, PowerShell and
+[agent commands](../docs/agents.md). Set `TUNA_PROOF` to an absolute private
+directory with the manifest, `tuna-v2.sig` and `tuna-mldsa87.pub.pem`.
+Commands check the manifest digest, pinned key, signature and identity
+before download. They check the candidate archive digest before reading
+the setup ZIP and verify that ZIP before extraction on both channels.
+Tagged notes also include the verified changelog section. Publication
+checks the notes digest and package checksums before attestation. No
+installation runs in the publishing job.
 
 The six native jobs compare the received notes with a fresh rendering
-from the checkout. They run the trusted templates with local download
-fixtures. They cover successful and failed transfers, digest mismatch,
+from the checkout. They run the trusted templates with disposable keys
+and local download fixtures. They cover invalid proofs, failed transfers, digest mismatch,
 repeat installs and preservation of existing files. A development push
 also checks the [agent helper](../docs/agents.md) and its JSON stdout.
 The fixtures exercise the release URL and ZIP layout before a tag exists.
@@ -81,6 +98,13 @@ on the same commit, including the comparison against the external v1.3.0
 reference. Expect the duplicate suite and publish jobs in Release to be
 skipped on that push. The assembled artifact has a 14-day retention setting.
 A manual rehearsal also keeps the `dev` identity and cannot publish.
+
+Only `seatrunk/tuna` at `refs/heads/development` is eligible for a candidate
+manifest. Release manifests require the matching upstream tag. Other refs
+and forks retain native checks but export only a `channel=rehearsal`
+inventory (`tuna-rehearsal.txt`) instead of an installable manifest.
+The run summary omits installation commands. Commands in those test notes
+pin the incompatible inventory and cannot authorize installation.
 
 Before an approved stable release, check the following on the exact revision.
 
@@ -102,4 +126,6 @@ ad hoc signature permits local loading and carries no publisher identity.
 Only a new version tag in the upstream repository can run the publication job
 after CI and packaging succeed. That job verifies the tag and checksums, creates
 a GitHub build provenance attestation and includes the Sigstore bundle in the
-release. This is separate from Apple notarization or Windows Authenticode.
+release. Check the bundle and attested repository, workflow, tag, commit
+and asset digests independently of the owner's signature. Neither mechanism
+provides Apple notarization or Windows Authenticode.

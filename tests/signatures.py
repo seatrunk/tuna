@@ -1,0 +1,246 @@
+"""Check the workflow manifest and exercise both trust boundaries with a disposable key."""
+
+from dataclasses import astuple, replace
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+sys.dont_write_bytecode = True
+from distribution import machine, require
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "dist"
+PACKAGING = ROOT / "packaging"
+SCRIPT = PACKAGING / "signatures.py"
+sys.path.insert(0, str(PACKAGING))
+import installer
+import signatures as sig
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def reject(function, *args, **kwargs):
+    try:
+        function(*args, **kwargs)
+    except ValueError:
+        return
+    raise AssertionError(f"Unexpected acceptance by {function.__name__}")
+
+
+def check_identity():
+    commit = "a" * 40
+    candidate = sig.Identity("run-42", commit, "3", "17", "b" * 64)
+    release = sig.Identity("v2.0.0", commit, "-", "-", "-")
+    for identity, channel, version, ref in (
+        (candidate, "candidate", "dev", "refs/heads/development"),
+        (release, "release", "v2.0.0", "refs/tags/v2.0.0"),
+    ):
+        expected = ("tuna-manifest-v2\nrepository=seatrunk/tuna\n"
+                    f"channel={channel}\nref={ref}\ncommit={commit}\nversion={version}\n"
+                    f"source={identity.source}\nattempt={identity.attempt}\nartifact={identity.artifact}\n"
+                    f"archive-sha256={identity.archive}\nalgorithm=ML-DSA-87\n")
+        require(identity.header == expected.encode("ascii"), "Noncanonical header")
+        require(identity.context == f"seatrunk/tuna/{channel}/v2", "Incorrect signing context")
+        reject(replace, identity, commit="A" * 40)
+        reject(replace, identity, commit=commit + "\n")
+        reject(replace, identity, commit=commit[:-1])
+    for name in ("run-0", "run-042", "run-1\n", "run-\u0661", "run-+1", "v2.0.0"):
+        reject(replace, candidate, source=name)
+    for name in ("latest", "run-1", "v02.0.0", "v2.0.0-beta", "v2.0.0\n", "v2.0.0;echo"):
+        reject(replace, release, source=name)
+    for field in ("attempt", "artifact"):
+        for bad in (1, "0", "01", "-1", "1\n", "-", "\u0661"):
+            reject(replace, candidate, **{field: bad})
+        reject(replace, release, **{field: "1"})
+    for bad in ("-", "B" * 64, "b" * 63, "b" * 64 + "\n"):
+        reject(replace, candidate, archive=bad)
+    reject(replace, release, archive="b" * 64)
+
+
+def workflow_manifest():
+    version, commit = os.environ["TUNA_VERSION"], os.environ["GITHUB_SHA"]
+    if version == "dev":
+        identity = sig.Identity("run-" + os.environ["GITHUB_RUN_ID"], commit, os.environ["GITHUB_RUN_ATTEMPT"],
+                                os.environ["ARTIFACT_ID"], os.environ["ARCHIVE_SHA"])
+    else:
+        identity = sig.Identity(version, commit, "-", "-", "-")
+    lines = sorted(DIST.iterdir(), key=lambda p: p.name)
+    body = "".join(f"{sha(p)}  {p.name}\n" for p in lines).encode("ascii")
+    require(len(lines) == 13 and sig.manifest(DIST, identity) == identity.header + body,
+            "Manifest cannot be reproduced")
+    ref = "refs/heads/development" if version == "dev" else "refs/tags/" + version
+    require(installer.workflow_manifest(DIST, identity, "seatrunk/tuna", ref) ==
+            (sig.MESSAGE, identity.header + body), "Unexpected upstream manifest")
+    for repo, other in (("fork/tuna", ref), ("seatrunk/tuna", "refs/heads/Development"),
+                        ("seatrunk/tuna", "refs/tags/development")):
+        name, data = installer.workflow_manifest(DIST, identity, repo, other)
+        require(name == "tuna-rehearsal.txt" and data.startswith(b"tuna-rehearsal-v2\nchannel=rehearsal\n")
+                and data.endswith(body), "Rehearsal received an installable manifest")
+
+    repo, actual = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF"]
+    name, message = installer.workflow_manifest(DIST, identity, repo, actual)
+    eligible = repo == "seatrunk/tuna" and actual == ref
+    require(name == (sig.MESSAGE if eligible else "tuna-rehearsal.txt"), "Wrong workflow channel")
+    notes = ROOT / "notes"
+    require({p.name for p in notes.iterdir()} == {"release-notes.md", name}, "Unexpected notes files")
+    require((notes / name).read_bytes() == message, "Unexpected workflow manifest")
+    return identity, message
+
+
+def cli(script, command, dist, proof, identity, failure=None, env=None):
+    result = subprocess.run([sys.executable, "-I", script, command, dist, proof, *astuple(identity)],
+                            cwd=script.parent, env=env, capture_output=True, timeout=60)
+    if failure is None:
+        require(result.returncode == 0, f"{command} failed: {result.stderr!r}")
+    else:
+        require(result.returncode != 0 and failure in result.stderr, f"Expected {failure!r}: {result.stderr!r}")
+
+
+def openssl(work, *args):
+    return subprocess.check_output(["openssl", *args], cwd=work, stdin=subprocess.DEVNULL, timeout=30)
+
+
+def fixture(work, proof):
+    openssl(work, "pkey", "-pubin", "-in", PACKAGING / sig.PUBLIC, "-pubout", "-outform", "DER", "-out", "ref.der")
+    require(sha(work / "ref.der") == sig.PIN, "Reference SPKI does not match the production pin")
+
+    openssl(work, "genpkey", "-algorithm", "ML-DSA-87", "-out", "disposable.pem")
+    openssl(work, "pkey", "-in", "disposable.pem", "-pubout", "-out", proof / sig.PUBLIC)
+    openssl(work, "pkey", "-pubin", "-in", proof / sig.PUBLIC, "-pubout", "-outform", "DER", "-out", "test.der")
+    pin = sha(work / "test.der")
+    source = SCRIPT.read_bytes()
+    original = sig.PIN.encode("ascii")
+    require(source.count(original) == 1 and pin != sig.PIN, "Unexpected pin replacement")
+    script = work / "signatures.py"
+    script.write_bytes(source.replace(original, pin.encode("ascii")))
+    return script
+
+
+def sign(work, proof, context):
+    openssl(work, "pkeyutl", "-sign", "-rawin", "-inkey", "disposable.pem",
+            "-pkeyopt", "context-string:" + context, "-in", proof / sig.MESSAGE, "-out", proof / sig.SIGNATURE)
+    require((proof / sig.SIGNATURE).stat().st_size == 4627, "Wrong signature size")
+
+
+def check_proof(work, script, proof, identity):
+    def verify(expected=None, **changes):
+        cli(script, "verify", DIST, proof, replace(identity, **changes), expected)
+
+    sign(work, proof, identity.context)
+    verify()
+    # The unmodified production verifier must reject this otherwise valid proof.
+    cli(SCRIPT, "verify", DIST, proof, identity, b"Untrusted public key")
+    cli(script, "verify", DIST, proof, identity, b"OpenSSL 3.5", env=dict(os.environ, PATH=""))
+    wrong_commit = ("a" if identity.commit[0] != "a" else "b") + identity.commit[1:]
+    verify(b"identity mismatch", commit=wrong_commit)
+    if identity.channel == "candidate":
+        verify(b"identity mismatch", source=identity.source + "0")
+        verify(b"identity mismatch", attempt=identity.attempt + "0")
+        verify(b"identity mismatch", artifact=identity.artifact + "0")
+        verify(b"identity mismatch", archive="f" * 64 if identity.archive != "f" * 64 else "e" * 64)
+        verify(b"identity mismatch", source="v2.0.0", attempt="-", artifact="-", archive="-")
+        other = "release"
+    else:
+        verify(b"identity mismatch", source="v9.9.9" if identity.source != "v9.9.9" else "v9.9.8")
+        verify(b"identity mismatch", source="run-1", attempt="1", artifact="1", archive="a" * 64)
+        other = "candidate"
+
+    for name in (sig.PUBLIC, sig.MESSAGE, sig.SIGNATURE):
+        path = proof / name
+        data = path.read_bytes()
+        path.unlink()
+        verify(name.encode("ascii"))
+        path.write_bytes(data)
+    signature = proof / sig.SIGNATURE
+    valid = signature.read_bytes()
+    signature.write_bytes(valid[:-1])
+    verify(b"signature size")
+    signature.write_bytes(bytes([valid[0] ^ 1]) + valid[1:])
+    verify(b"pkeyutl")
+    signature.write_bytes(valid)
+    message = proof / sig.MESSAGE
+    original = message.read_bytes()
+    message.write_bytes(original + b"\n")
+    verify(b"pkeyutl")
+    # Even a valid signature cannot authorize an extra line or the wrong context.
+    sign(work, proof, identity.context)
+    verify(b"does not match")
+    message.write_bytes(original)
+    sign(work, proof, f"seatrunk/tuna/{other}/v2")
+    verify(b"pkeyutl")
+    signature.write_bytes(valid)
+
+
+def check_contents(work, script, proof, identity):
+    dist = work / "altered"
+    shutil.copytree(DIST, dist)
+    extra = dist / "extra"
+    extra.write_bytes(b"")
+    reject(sig.manifest, dist, identity)
+    extra.unlink()
+    setup = dist / f"tuna-{identity.version}-setup.zip"
+    setup.unlink()
+    reject(sig.manifest, dist, identity)
+    setup.write_bytes(b"substitute")
+    cli(SCRIPT, "prepare", dist, work / "bad sums", identity, b"SHA256SUMS mismatch")
+    cli(script, "verify", dist, proof, identity, b"does not match")
+    sums = dist / "SHA256SUMS"
+    sums.write_bytes(sums.read_bytes().replace(sha(DIST / setup.name).encode(), sha(setup).encode()))
+    cli(script, "verify", dist, proof, identity, b"does not match")
+    wrong = replace(identity, commit="0" * 40 if identity.commit != "0" * 40 else "1" * 40)
+    cli(SCRIPT, "prepare", DIST, work / "different", wrong, b"provenance mismatch")
+
+
+def check_archive(work, script, proof, identity):
+    path = work / "outer.zip"
+    with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as archive:
+        for member in DIST.iterdir():
+            archive.write(member, member.name)
+    local = replace(identity, archive=sha(path))
+    cli(SCRIPT, "prepare", path, proof, local)
+    require((proof / sig.MESSAGE).read_bytes() == sig.manifest(DIST, local), "ZIP and directory differ")
+    sign(work, proof, local.context)
+    cli(script, "verify", path, proof, local)
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr("../outside", b"unexpected")
+    cli(script, "verify", path, proof, local, b"ZIP SHA-256 mismatch")
+    cli(SCRIPT, "prepare", path, work / "unexpected", replace(local, archive=sha(path)), b"ZIP file set")
+    require(not (work.parent / "outside").exists(), "Unexpected ZIP extraction")
+
+
+def main():
+    platform = os.environ["PLATFORM"]
+    require(machine() == platform, "Expected a native host")
+    check_identity()
+    identity, _ = workflow_manifest()
+    # Rehearsals exercise the real verifier with a local disposable fixture,
+    # never by treating the exported rehearsal inventory as an official proof.
+    message = sig.manifest(DIST, identity)
+    with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp).resolve() / "signature checks"
+        work.mkdir()
+        proof = work / "detached proof"
+        cli(SCRIPT, "prepare", DIST, proof, identity)
+        require((proof / sig.MESSAGE).read_bytes() == message, "Offline and workflow manifests differ")
+        script = fixture(work, proof)
+        check_proof(work, script, proof, identity)
+        check_contents(work, script, proof, identity)
+        if identity.channel == "candidate":
+            outer = work / "candidate proof"
+            outer.mkdir()
+            shutil.copyfile(proof / sig.PUBLIC, outer / sig.PUBLIC)
+            check_archive(work, script, outer, identity)
+        version = openssl(work, "version").decode("ascii").strip()
+        print(f"ML-DSA-87 manifest verified on {platform} with {version} (disposable key only)")
+
+
+if __name__ == "__main__":
+    main()

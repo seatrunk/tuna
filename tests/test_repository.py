@@ -313,15 +313,28 @@ class SourceTree(unittest.TestCase):
         # Render the proposed release header without making a tag or publishing assets.
         tag = "v" + match(r"^project\(tuna VERSION (\d+\.\d+\.\d+) LANGUAGES C\)$",
                           read("CMakeLists.txt"))
+        render = textwrap.dedent("""\
+            import sys
+            sys.path.insert(0, "packaging")
+            import installer
+            import signatures
+            identity = signatures.Identity(sys.argv[1], "b" * 40, "-", "-", "-")
+            notes = installer.installation_notes(identity, "a" * 64, "c" * 64)
+            sys.stdout.buffer.write(notes.encode("utf-8"))
+        """)
         output = subprocess.check_output(
-            [sys.executable, ROOT / "packaging/installer.py", tag, "a" * 64, "b" * 40], encoding="utf-8", cwd=ROOT,
+            [sys.executable, "-B", "-c", render, tag], encoding="utf-8", cwd=ROOT,
             env=dict(os.environ, PYTHONIOENCODING="ascii"))
         base = f"https://github.com/seatrunk/tuna/releases/download/{tag}"
         self.assertIn(f"({base}/tuna-{tag}-setup.zip)", output)
         self.assertIn(f"({base}/SHA256SUMS)", output)
         self.assertEqual(output.count("a" * 64), 4)
+        self.assertEqual(output.count("c" * 64), 4)
+        self.assertEqual(output.count("context-string:seatrunk/tuna/release/v2"), 2)
+        self.assertEqual(output.count(f'packaging/direct.py {tag} {"a" * 64} {"b" * 40} - - - {"c" * 64} --dir'), 2)
         self.assertEqual(output.count(f"{base}/tuna-{tag}-setup.zip"), 3)
         self.assertNotIn("gh run download", output)
+        self.assertNotIn("gh api", output)
         self.assertIn('sh "$d/setup/tuna-' + tag + '/install.sh"', output)
         self.assertIn("--no-pause", output)
         for doc in ("installation", "migration", "agents"):

@@ -155,6 +155,8 @@ jobs:
     outputs:
       checksums: ${{ steps.verify.outputs.checksums }}
       notes: ${{ steps.commands.outputs.notes }}
+      artifact_id: ${{ steps.archive.outputs.artifact-id }}
+      archive_sha: ${{ steps.commands.outputs.archive_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,22 +186,44 @@ jobs:
           cd dist
           sha256sum --strict --check SHA256SUMS
           echo "checksums=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Pin direct installs to the exact assembled setup ZIP
+      - name: Upload the distribution before preparing its detached manifest
+        id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tuna-${{ needs.prepare.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Pin direct installs to the exact distribution and setup ZIP
         id: commands
         shell: bash
         env:
           TUNA_VERSION: ${{ needs.prepare.outputs.version }}
           CHANGES_SHA: ${{ needs.prepare.outputs.changes }}
+          ARTIFACT_ID: ${{ steps.archive.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.archive.outputs.artifact-digest }}
         run: |
           set -euo pipefail
+          archive_sha=${ARTIFACT_DIGEST#sha256:}
+          [[ "$archive_sha" =~ ^[0-9a-f]{64}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          echo "archive_sha=$archive_sha" >> "$GITHUB_OUTPUT"
           source_id=$TUNA_VERSION
+          origin=(- - -)
           if [[ "$TUNA_VERSION" == dev ]]; then
             source_id="run-$GITHUB_RUN_ID"
+            origin=("$GITHUB_RUN_ATTEMPT" "$ARTIFACT_ID" "$archive_sha")
           else
             printf '%s  %s\n' "$CHANGES_SHA" changes/changes.md | sha256sum --strict --check -
           fi
           pin=$(sha256sum "dist/tuna-$TUNA_VERSION-setup.zip" | cut -d' ' -f1)
-          python3 packaging/installer.py "$source_id" "$pin" "$GITHUB_SHA" > release-notes.md
+          python3 packaging/installer.py "$source_id" "$pin" "$GITHUB_SHA" "${origin[@]}" > release-notes.md
+          if [[ -s tuna-rehearsal.txt ]]; then
+            test ! -e tuna-v2.txt
+            echo 'manifest=tuna-rehearsal.txt' >> "$GITHUB_OUTPUT"
+          else
+            test -s tuna-v2.txt
+            echo 'manifest=tuna-v2.txt' >> "$GITHUB_OUTPUT"
+          fi
           if [[ "$TUNA_VERSION" != dev ]]; then
             cat changes/changes.md >> release-notes.md
           fi
@@ -207,17 +231,16 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
-          path: release-notes.md
+          path: |
+            release-notes.md
+            ${{ steps.commands.outputs.manifest }}
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tuna-${{ needs.prepare.outputs.version }}
-          path: dist/
-          if-no-files-found: error
-          retention-days: 14
+      - name: Explain non-installable rehearsals
+        if: steps.commands.outputs.manifest == 'tuna-rehearsal.txt'
+        run: echo 'Rehearsal only. This repository or ref is not eligible for an official manifest. Do not sign or install these artifacts.' >> "$GITHUB_STEP_SUMMARY"
       - name: Show candidate commands on the run page
-        if: needs.prepare.outputs.version == 'dev'
+        if: needs.prepare.outputs.version == 'dev' && steps.commands.outputs.manifest == 'tuna-v2.txt'
         run: cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
 
   install:
@@ -231,12 +254,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, platform: linux/amd64 }
+          - { runner: ubuntu-26.04, platform: linux/amd64 }
           - { runner: ubuntu-26.04-arm, platform: linux/arm64 }
           - { runner: windows-latest, platform: windows/amd64 }
           - { runner: windows-11-arm, platform: windows/arm64 }
           - { runner: macos-26-intel, platform: darwin/amd64 }
           - { runner: macos-26, platform: darwin/arm64 }
+    env:
+      TUNA_VERSION: ${{ needs.prepare.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      ARTIFACT_ID: ${{ needs.assemble.outputs.artifact_id }}
+      ARCHIVE_SHA: ${{ needs.assemble.outputs.archive_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -251,22 +279,51 @@ jobs:
           name: release-notes
           path: notes
           digest-mismatch: error
-      - name: Verify the assembled ZIP and install into a fresh user directory
+      - name: Verify signatures and run offline and direct installs on Unix
+        if: runner.os != 'Windows'
         env:
-          TUNA_VERSION: ${{ needs.prepare.outputs.version }}
-          PLATFORM: ${{ matrix.platform }}
           SUMS_SHA: ${{ needs.assemble.outputs.checksums }}
           NOTES_SHA: ${{ needs.assemble.outputs.notes }}
         shell: bash
         run: |
-          set -eu
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            python tests/install.py
-            python tests/direct_install.py
-          else
-            python3 tests/install.py
-            python3 tests/direct_install.py
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            prefix=$(HOMEBREW_NO_AUTO_UPDATE=1 brew --prefix)
+            export PATH="$prefix/opt/openssl@3/bin:$PATH"
           fi
+          openssl version
+          python3 tests/signatures.py
+          python3 tests/install.py
+          python3 tests/direct_install.py
+      - name: Verify signatures and run offline and direct installs on Windows
+        if: runner.os == 'Windows'
+        env:
+          SUMS_SHA: ${{ needs.assemble.outputs.checksums }}
+          NOTES_SHA: ${{ needs.assemble.outputs.notes }}
+        shell: pwsh
+        run: |
+          # Do not let Git Bash's PATH select a legacy OpenSSL for Windows PowerShell.
+          $candidates = @(
+            (Get-Item "$env:ProgramFiles\*OpenSSL*\bin\openssl.exe" -ErrorAction SilentlyContinue).FullName
+            (Get-Item "$env:ProgramFiles\Git\*\bin\openssl.exe" -ErrorAction SilentlyContinue).FullName
+            (Get-Command openssl.exe -CommandType Application -All -ErrorAction SilentlyContinue).Source
+          ) | Where-Object { $_ } | Select-Object -Unique
+          $chosen = $null
+          foreach ($exe in $candidates) {
+            $version = & $exe version
+            if ($LASTEXITCODE -eq 0 -and $version -cmatch '^OpenSSL (\d+\.\d+)\.' -and
+                [version]($Matches[1]) -ge [version]'3.5') {
+              $chosen = $exe
+              break
+            }
+          }
+          if (!$chosen) { throw 'Preinstalled OpenSSL 3.5+ required' }
+          $env:PATH = "$(Split-Path -Parent $chosen);$env:PATH"
+          Write-Host "$chosen : $version"
+          foreach ($test in 'tests/signatures.py','tests/install.py','tests/direct_install.py') {
+            python $test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
   # No checkout, compilation or execution of downloaded programs in this job.
   # Dispatches on tags are dry runs too. Only the creation of a release tag in

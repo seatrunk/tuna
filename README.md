@@ -79,22 +79,23 @@ SPEC.md + tasks.json
 ### 1. Install
 
 **[Install directly from a terminal](docs/installation.md#direct-install)** ·
-Copy one block for your system. It downloads the setup ZIP, verifies it and
-installs the correct executable for your account. For a candidate, use the
-summary of a successful **Release** workflow on the reviewed commit.
-Once v2.0.0 ships, use the commands on its GitHub release page.
+For v2 downloads, use OpenSSL 3.5+ and set `TUNA_PROOF` to the absolute directory
+holding the [ML-DSA-87 proof](docs/signatures.md): `tuna-v2.txt`, the owner's
+`tuna-v2.sig` and `tuna-mldsa87.pub.pem`. **No proof, no install.**
 
-**[Agents and CI](docs/agents.md)** · Pin the build and checksum, choose a
+Check the [candidate run](docs/installation.md#download-a-candidate) or the
+exact [release](https://github.com/seatrunk/tuna/releases) once published.
+Paste the reviewed block for your system from the **Release** run summary or
+release page. It authenticates the build before downloading and checks each
+ZIP before extraction. No Python or administrator access needed.
+
+**[Agents and CI](docs/agents.md)** · Pin the build and digests, choose a
 private directory and receive the installed version as JSON.
 
-**Offline installation** · For **v2.0.0**, download **`tuna-v2.0.0-setup.zip`** from
-[Releases](https://github.com/seatrunk/tuna/releases) once published.
-One ZIP covers all six platforms. No compiler, package manager or administrator
-access is needed. The current [development build](docs/installation.md#download-a-candidate)
-has a separate `tuna-dev-setup.zip` inside the `tuna-dev` artifact.
-
-[Verify the ZIP](docs/installation.md#verify-the-download), extract it and open
-the folder with `INSTALL.txt`.
+**Offline installation** · [Verify the full distribution and proof](docs/installation.md#verify-the-download)
+before extracting anything. Then extract `tuna-dev-setup.zip` from the verified
+`tuna-dev` artifact or use `tuna-v2.0.0-setup.zip` from the verified release
+assets. Unpack the setup ZIP and open the folder with `INSTALL.txt`.
 
 | System | Install | Use it now |
 | --- | --- | --- |
@@ -591,7 +592,7 @@ and task transitions. See the [changelog](CHANGELOG.md) for user-visible changes
 CMake records the target version. A development push creates a `tuna-dev`
 workflow artifact. Only a separate release tag can trigger publication.
 The [installation guide](docs/installation.md) explains how to verify the
-binary, build record and checksums for the selected revision.
+detached signature, binary, build record and checksums for the selected revision.
 
 ---
 

@@ -7,18 +7,29 @@ The CLI needs no service, language runtime installation or network access.
 
 ## Direct install
 
-1. **Choose the build.** For a candidate, [check the commit and workflow](#download-a-candidate)
-   and open the successful **Release** run summary. Look for **Install Tuna
-   candidate**. For v2.0.0 after publication, open the exact version in
-   [GitHub Releases](https://github.com/seatrunk/tuna/releases). Earlier
-   releases have no setup ZIP.
-2. **Copy one block.** In **Direct install**, use the copy button for your
-   system. Paste the entire block into a regular terminal. No administrator
-   access or manual extraction is needed.
-3. **Check the result.** Run the full-path version command below that block.
-   Confirm the version, commit and platform. To use the short command
-   `tuna version`, follow the PATH instructions for [Windows](#windows)
-   or [Linux and macOS](#linux-and-macos).
+1. **Choose a v2 build.** [Check the candidate run](#download-a-candidate)
+   and open **Install Tuna candidate** in the **Release** summary. After
+   publication use the exact [release](https://github.com/seatrunk/tuna/releases)
+   instead. Independently confirm the source, commit, digests and commands.
+   Check the tag and GitHub/Sigstore attestations for a release.
+2. **Set up proof.** Use trusted OpenSSL 3.5+ with ML-DSA-87. Confirm the
+   [public key fingerprint](signatures.md) independently. Put `tuna-v2.txt`
+   from the matching `release-notes` artifact, the owner's `tuna-v2.sig`
+   and `tuna-mldsa87.pub.pem` in a private local folder. Keep it separate
+   from PATH, downloads, temporary files, checkout and installation. Set
+   its absolute path in your terminal:
+
+   - Unix: `export TUNA_PROOF="$HOME/Tuna proof"`
+   - PowerShell: `$env:TUNA_PROOF = "$HOME\Tuna proof"`
+
+3. **Paste one complete Direct install block** for your system in a trusted
+   user terminal outside the download and proof folders. It checks the pinned
+   key, signature and exact identity before download, then each ZIP digest
+   before extraction. No Python, administrator access or manual extraction.
+   **Stop if proof is missing or any check fails.**
+4. **Check the result.** Run the full-path version command below the block.
+   Confirm the version, commit and platform. For `tuna version`, follow the
+   PATH instructions for [Windows](#windows) or [Linux and macOS](#linux-and-macos).
 
 | Host | Terminal | Published release download | Both channels |
 | --- | --- | --- | --- |
@@ -26,36 +37,40 @@ The CLI needs no service, language runtime installation or network access.
 | Linux x86-64 or ARM64 | sh or Bash | `curl` | `unzip`, `sha256sum` or `shasum`, local hard links |
 | macOS 13+ Intel or Apple Silicon | zsh, sh or Bash | `curl` | `unzip`, `shasum`, local hard links |
 
-**Candidate only.** The command uses an authenticated [GitHub CLI](https://cli.github.com/manual/gh_run_download)
-to fetch the exact run's artifact. Artifacts expire. A published version
-uses HTTPS without a GitHub account. Each block contains a specific setup
-ZIP SHA-256. The command checks it before unpacking and the bundled
-installer checks the selected binary. Trust the source of the command
-and digest. Stop on any mismatch. Keep OS protections in place and see
+**Candidate only.** Use an authenticated [GitHub CLI](https://cli.github.com/manual/gh_api)
+with Actions read access and `gh api --allow-escape-sequences` support.
+Artifacts expire. Releases use HTTPS without a GitHub account. The bundled
+installer checks the selected binary. Keep OS protections in place and see
 [first launch](#first-launch-and-os-prompts) for prompts.
 
 The command cleans up the temporary download. It leaves shell settings
 and other versions untouched. Set `TUNA_INSTALL_DIR` to an absolute private
-directory before installing side by side. Keep the offline ZIP if you
-want the example and notices locally. [Agents and CI](agents.md) can
-pin the version and hash, disable prompts and capture JSON in one call.
+directory before installing side by side. Keep the verified distribution
+and proof for offline use. [Agents and CI](agents.md) can pin the build and
+digests, disable prompts and capture JSON in one call.
 
 ## Install from one ZIP
 
-The easiest option for the upcoming release is **`tuna-v2.0.0-setup.zip`**.
-It will appear under [Releases](https://github.com/seatrunk/tuna/releases)
-when published. Look for the setup ZIP in Assets, not the source archive.
-For a [development candidate](#download-a-candidate), the equivalent is
-`tuna-dev-setup.zip`. All files needed for installation are inside the ZIP.
-Tuna itself uses no installer service, network or runtime downloads.
+One setup ZIP covers six platforms. **The ZIP alone is not proof.** The
+following checks apply to offline setup, portable use and individual binaries.
 
 ### Verify the download
 
-Download the version's `SHA256SUMS` from the same GitHub release. Compare
-the entire 64-character hash displayed by the command for your system with
-the line ending in `tuna-v2.0.0-setup.zip`. If they differ, stop. The checksum
-detects a damaged or mismatched download. The [distribution guide](../packaging/README.md)
-explains release provenance and the platform signing limits.
+1. Collect the [proof files](#direct-install) separately. For a candidate,
+   keep the original [Actions ZIP](#download-a-candidate) intact. For a
+   release, confirm the tag and commit and collect **all thirteen assets**
+   in one directory, including `SHA256SUMS` and `tuna-v2.0.0-setup.zip`.
+   Exclude source archives. Keep `tuna.sigstore.json` outside and verify the
+   [release attestations](../packaging/README.md#publication-boundary).
+2. **Before extracting or running anything**, use Python 3 and OpenSSL 3.5+
+   in a trusted checkout to [verify the detached ML-DSA-87 proof and all assets](signatures.md#verify-offline)
+   on the target host. Require exit 0 and `ML-DSA-87 manifest verified`.
+   Never use a verifier from the download. Stop on missing proof or any failure.
+3. Keep the verified files private and unchanged. For a candidate, now unpack
+   the outer ZIP and use `tuna-dev-setup.zip`. Compare the setup ZIP's full
+   SHA-256 with its authenticated `SHA256SUMS` entry (substitute the candidate
+   filename below). Stop on mismatch. Extract the setup ZIP to a new private
+   folder before following the platform instructions.
 
 | System | In the download folder |
 | --- | --- |
@@ -65,7 +80,7 @@ explains release provenance and the platform signing limits.
 
 ### Windows
 
-1. Choose **Extract All**. Open the extracted folder containing `INSTALL.txt`.
+1. After [verification](#verify-the-download), use **Extract All** and open the folder containing `INSTALL.txt`.
 2. Double-click `install.cmd`. Windows PowerShell verifies and copies `tuna.exe`
    for your account. From a terminal, `cmd.exe /d /c .\install.cmd --no-pause` skips the prompt.
 3. For the published version, run the following in PowerShell. A candidate has
@@ -82,7 +97,7 @@ and open a new terminal. Use `Get-Command tuna` to see which copy is active.
 
 ### Linux and macOS
 
-Open a terminal in the directory containing `INSTALL.txt`. Use a normal user
+After [verification](#verify-the-download), open a terminal in the directory containing `INSTALL.txt`. Use a normal user
 account and a local disk with hard link support. On Linux the installer
 needs `sha256sum` or `shasum`. macOS requires
 version 13 or later. These commands are for the published version. For a
@@ -123,7 +138,8 @@ tuna validate --root . --slug demo
 tuna next --root . --slug demo
 ```
 
-**Portable use.** Pick the executable under `bin/` in the extracted directory.
+**Portable use.** [Verify first](#verify-the-download), then pick the executable
+under `bin/` in the extracted directory.
 On Windows use `.\bin\windows-amd64\tuna.exe version` on x64, or substitute
 `windows-arm64` on ARM64. On Unix select `linux-amd64`, `linux-arm64` or
 `darwin-universal`. If needed, use `chmod +x bin/darwin-universal/tuna`
@@ -154,60 +170,73 @@ by setup. Leave existing `tasks.json` and `tasks.lock` files alone.
 | Windows ARM64 | `tuna-dev-windows-arm64.exe` | No native asset |
 | macOS 13+ on Intel or Apple Silicon | `tuna-dev-darwin-universal` | No asset |
 
-The table lists the stand-alone executables for scripted installs.
+The table lists the stand-alone executables for scripted installs. For v2,
+[verify the entire distribution](#verify-the-download) before running one.
 Use the [v1.3.0 instructions](#install-v130-on-linux-x86-64) for the published Linux build. Match other stable assets to the release's `SHA256SUMS`.
 The [distribution guide](../packaging/README.md) lists runtime and signing details.
 
 ## Download a candidate
 
-Choose a reviewed full commit on `development`. Open the
+Choose a reviewed full commit on `refs/heads/development` in `seatrunk/tuna`. Open the
 [workflow runs](https://github.com/seatrunk/tuna/actions?query=branch%3Adevelopment)
 and confirm that CI, Release and Performance succeeded for that commit.
-Use the **Release** run ID. Its assembled artifact is named `tuna-dev`.
-The individual build jobs produce intermediate artifacts.
+Confirm the **Release** run ID, attempt and assembled `tuna-dev` artifact ID
+and SHA-256. Ignore intermediate artifacts, forks and rehearsals marked
+`tuna-rehearsal.txt`. A successful workflow alone does not authorize installation.
 
-Download the assembled `tuna-dev` artifact using a signed-in GitHub account.
-Extract that artifact. Compare the SHA-256 of `tuna-dev-setup.zip` to its line
-in the adjacent `SHA256SUMS`, using the [commands above](#verify-the-download)
-with `tuna-dev-setup.zip` as the filename. If it matches, extract that ZIP and follow
-`INSTALL.txt` for your platform. The development installer uses a private
-directory named after the first ten digits of the commit. Its scripts work
-without the GitHub CLI or Python. The longer example below is an optional
-audit of the workflow, archive and stand-alone executable.
+For [direct install](#direct-install), use the matching summary and proof.
+For offline use, download the original Actions ZIP with a signed-in GitHub
+account. Do not auto-extract or repackage it. [Verify before extraction](#verify-the-download).
+The development installer uses a directory named after the first ten commit digits.
 
-The example below uses Bash, an authenticated GitHub CLI with read access to
-Actions, GNU coreutils, unzip and Python 3 on Linux x86-64. Start in an empty
-directory. Set `REV` to the expected 40-character commit and `RUN` to the
-numeric run ID before executing the commands. Include the parentheses in
-both Bash examples so each runs in a subshell.
+**Linux x86-64 audit and portable use (development push).** Start in the root
+of a trusted checkout. Use Bash, GNU coreutils, unzip, Python 3, OpenSSL 3.5+
+and the authenticated GitHub CLI. Set `TUNA_PROOF` as above. From independent
+approval records set `REV` (full commit), `RUN` (numeric run ID), `ATTEMPT`,
+`ARTIFACT_ID` and `ARCHIVE_SHA` (outer ZIP, lowercase hex). Include the
+parentheses. The example keeps the download in a new private directory.
 
 ```bash
 (
 set -euo pipefail
-[[ "$REV" =~ ^[0-9a-f]{40}$ && "$RUN" =~ ^[0-9]+$ ]]
+umask 077
+checkout="$PWD"
+[[ "$TUNA_PROOF" == /* && "$REV" =~ ^[0-9a-f]{40}$ && "$RUN" =~ ^[1-9][0-9]*$ ]]
+[[ "$ATTEMPT" =~ ^[1-9][0-9]*$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ ]]
+work=$(mktemp -d)
+[[ "$work" == /* ]]
+printf 'Download directory: %s\n' "$work"
+cd "$work"
 api=repos/seatrunk/tuna/actions
 gh api "$api/runs/$RUN" > run.json
 gh api "$api/runs/$RUN/artifacts" > artifacts.json
-python3 - "$REV" "$RUN" <<'PY'
-import json, pathlib, re, sys
-rev, run_id = sys.argv[1:]
+python3 -I - "$REV" "$RUN" "$ATTEMPT" "$ARTIFACT_ID" "$ARCHIVE_SHA" <<'PY'
+import json, pathlib, sys
+rev, run_id, attempt, artifact_id, archive_sha = sys.argv[1:]
 run = json.loads(pathlib.Path("run.json").read_text())
+if (run["repository"]["full_name"], run["path"], run["run_attempt"]) != (
+    "seatrunk/tuna", ".github/workflows/release.yml", int(attempt)):
+    raise SystemExit("Unexpected workflow or attempt")
 if (run["id"], run["name"], run["event"], run["head_branch"], run["head_sha"],
     run["conclusion"]) != (int(run_id), "Release", "push", "development", rev, "success"):
     raise SystemExit("Unexpected run")
 items = json.loads(pathlib.Path("artifacts.json").read_text())["artifacts"]
 artifact, = [a for a in items if a["name"] == "tuna-dev" and not a["expired"]]
-if not re.fullmatch(r"sha256:[0-9a-f]{64}", artifact["digest"]):
-    raise SystemExit("Missing archive digest")
-pathlib.Path("artifact.id").write_text(str(int(artifact["id"])))
+if artifact["id"] != int(artifact_id) or artifact["digest"] != "sha256:" + archive_sha:
+    raise SystemExit("Unexpected artifact or archive digest")
 pathlib.Path("archive.sha256").write_text(artifact["digest"][7:] + "  candidate.zip\n")
 PY
-gh api "$api/artifacts/$(cat artifact.id)/zip" > candidate.zip
+gh api "$api/artifacts/$ARTIFACT_ID/zip" --allow-escape-sequences > candidate.zip
 sha256sum --check archive.sha256
+cd "$checkout"
+python3 -I packaging/signatures.py verify "$work/candidate.zip" "$TUNA_PROOF" \
+  "run-$RUN" "$REV" "$ATTEMPT" "$ARTIFACT_ID" "$ARCHIVE_SHA"
+cd "$work"
+unset UNZIP UNZIPOPT
 unzip -q candidate.zip -d package
 cd package
 sha256sum --strict --check SHA256SUMS
-python3 - "$REV" <<'PY'
+python3 -I - "$REV" <<'PY'
 import hashlib, json, pathlib, sys
 build = json.loads(pathlib.Path("PROVENANCE.json").read_text())
 binary = pathlib.Path("tuna-dev-linux-amd64")
@@ -228,7 +257,8 @@ digest covers the download. The executable has its own digest in `SHA256SUMS`.
 Keep the manifest, build record, SPDX inventory and license files with the
 archive. A development build has no release attestation.
 
-For macOS, verify the extracted files with `shasum -a 256 -c SHA256SUMS`,
+On macOS and Windows, [authenticate the original ZIP](#verify-the-download)
+before extraction too. On macOS check the extracted files with `shasum -a 256 -c SHA256SUMS`,
 then use `chmod 0700 tuna-dev-darwin-universal` and
 `./tuna-dev-darwin-universal version`. On Windows, compare
 `Get-FileHash -Algorithm SHA256` for the archive and each extracted file to

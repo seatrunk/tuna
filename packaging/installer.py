@@ -1,17 +1,20 @@
 """Build the same offline setup ZIP for every supported host."""
 
 import hashlib
+import os
 from pathlib import Path
 import re
 import sys
 import zipfile
 
 import direct
+import signatures
 
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "packaging/setup"
-INPUTS = ("packaging/installer.py", "packaging/direct.py", "packaging/setup/install.cmd", "packaging/setup/install.sh",
+INPUTS = ("packaging/installer.py", "packaging/direct.py", "packaging/signatures.py", "packaging/tuna-mldsa87.pub.pem",
+          "tests/signatures.py", "packaging/setup/install.cmd", "packaging/setup/install.sh",
           "packaging/setup/INSTALL.txt", "examples/demo/SPEC.md", "examples/demo/tasks.json")
 
 
@@ -61,20 +64,36 @@ def create(out, version, commit, reports, notices):
     write_archive(out / f"tuna-{version}-setup.zip", "tuna-" + version, files)
 
 
-def installation_notes(source, digest, commit):
-    unix, windows = direct.commands(source, digest)
-    if not re.fullmatch(r"[a-f0-9]{40}", commit):
-        raise ValueError("Expected a full revision")
+def workflow_manifest(dist, identity, repository, ref):
+    expected = "refs/heads/development" if identity.version == "dev" else "refs/tags/" + identity.source
+    message = signatures.manifest(dist, identity)
+    if repository == "seatrunk/tuna" and ref == expected:
+        return signatures.MESSAGE, message
+
+    # Keep the asset inventory for CI, but never export an upstream identity.
+    # The native command fixtures pin these bytes, which cannot pass the
+    # installer's mandatory candidate or release header check.
+    header = (f"tuna-rehearsal-v2\nchannel=rehearsal\nrepository={repository}\nref={ref}\n"
+              f"commit={identity.commit}\nversion={identity.version}\n")
+    return "tuna-rehearsal.txt", header.encode("utf-8") + message[len(identity.header):]
+
+
+def installation_notes(identity: signatures.Identity, digest, manifest_sha):
+    unix, windows = direct.commands(identity, digest, manifest_sha)
+    source, commit = identity.source, identity.commit
+    arguments = (f"{source} {digest} {commit} {identity.attempt} {identity.artifact} "
+                 f"{identity.archive} {manifest_sha}")
     repo = "https://github.com/seatrunk/tuna"
-    dev = source.startswith("run-")
+    dev = identity.channel == "candidate"
     ref = commit if dev else source
     folder = f"dev-{commit[:10]}" if dev else ""
     posix = f".local/share/tuna/{folder}/bin" if dev else ".local/bin"
     win = "Programs\\Tuna" + ("\\" + folder if dev else "") + "\\bin"
     if dev:
         title = f"Tuna candidate `{commit[:10]}`"
-        download = (f"[Workflow artifact]({repo}/actions/runs/{source[4:]}) · "
-                    "Requires an authenticated GitHub CLI with Actions read access. "
+        download = (f"[Workflow artifact]({repo}/actions/runs/{source[4:]}/attempts/{identity.attempt}) · "
+                    f"Artifact `{identity.artifact}`. Requires an authenticated GitHub CLI with Actions read "
+                    "access and `gh api --allow-escape-sequences`. "
                     "Use a copy of your plan. The artifact expires.")
     else:
         title = "Tuna " + source
@@ -84,8 +103,21 @@ def installation_notes(source, digest, commit):
 
 {download}
 
-**Direct install** · Copy one complete block into a regular user terminal.
-It downloads the package, checks the ZIP before extraction and installs the native executable.
+**Before installing** · If the accompanying file is `tuna-rehearsal.txt`,
+these commands are for tests only. Do not install. Otherwise confirm the source, commands, digests
+and commit `{commit}` independently. Check release attestations where provided.
+Use a trusted terminal, PATH, private temporary directory and OpenSSL 3.5+ with ML-DSA-87.
+The build produces an **unsigned** `tuna-v2.txt`. You also need the owner's detached
+`tuna-v2.sig` and `tuna-mldsa87.pub.pem`. [Check the public key fingerprint independently]({repo}/blob/{ref}/docs/signatures.md).
+Keep these three files together outside the download, checkout and installation.
+Set `TUNA_PROOF` to that directory's absolute local path, for example
+`export TUNA_PROOF="$HOME/Tuna proof"` or `$env:TUNA_PROOF = "$HOME\Tuna proof"`.
+Keep the proof out of PATH and temporary work areas. Do not run commands in
+the proof or download directory. If proof is missing or any check fails, stop.
+
+**Direct install** · Copy one complete block into a regular user terminal. No Python required.
+It checks the pinned key, signature and build identity before downloading, then checks
+each ZIP before extraction and installs the native executable.
 A different existing copy is kept. [Agent instructions]({repo}/blob/{ref}/docs/agents.md)
 
 **Linux or macOS 13+** · Paste into sh, Bash or zsh with unzip installed.
@@ -104,18 +136,22 @@ Run `"$HOME/{posix}/tuna" version` to check the default installation.
 
 Run `& "$env:LOCALAPPDATA\{win}\tuna.exe" version` to check the default installation.
 
-**Agents** · From a trusted checkout of [this commit]({repo}/tree/{commit}), set
-`TUNA_INSTALL_DIR` to an absolute private directory. Use Python 3 on the host.
+**Agents** · From a trusted checkout of [this commit]({repo}/tree/{commit}), keep
+`TUNA_PROOF` set and set `TUNA_INSTALL_DIR` to an absolute private directory.
+Use Python 3 on the host. Require exit status zero and the exact version, commit and platform in the JSON on stdout.
 
 ```sh
-python3 packaging/direct.py {source} {digest} --dir "$TUNA_INSTALL_DIR"
+python3 packaging/direct.py {arguments} --dir "$TUNA_INSTALL_DIR"
 ```
 
 ```powershell
-python packaging/direct.py {source} {digest} --dir "$env:TUNA_INSTALL_DIR"
+python packaging/direct.py {arguments} --dir "$env:TUNA_INSTALL_DIR"
 ```
 
-**Offline** · Verify the ZIP, extract it, then open the folder containing `INSTALL.txt`.
+**Offline** · First [verify the full distribution and detached proof]({repo}/blob/{ref}/docs/signatures.md#verify-offline)
+with the trusted verifier and this build's exact identity. Use the original Actions
+ZIP or all thirteen release assets, not just the setup ZIP. Only after success,
+extract the verified setup ZIP into a new private folder and open the folder containing `INSTALL.txt`.
 On Windows double-click `install.cmd`. On Linux or macOS run `sh install.sh`.
 
 For permanent PATH instructions and `tuna version`, see
@@ -125,5 +161,13 @@ For permanent PATH instructions and `tuna version`, see
 
 
 if __name__ == "__main__":
-    source, digest, commit = sys.argv[1:]
-    sys.stdout.buffer.write(installation_notes(source, digest, commit).encode("utf-8"))
+    source, digest, commit, attempt, artifact, archive = sys.argv[1:]
+    identity = signatures.Identity(source, commit, attempt, artifact, archive)
+    name, message = workflow_manifest(Path("dist"), identity,
+                                      os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF"])
+    notes = installation_notes(identity, digest, hashlib.sha256(message).hexdigest())
+    if f"{digest}  tuna-{identity.version}-setup.zip".encode("ascii") not in message.splitlines():
+        raise ValueError("Setup digest does not match the assembled distribution")
+    with Path(name).open("xb") as output:
+        output.write(message)
+    sys.stdout.buffer.write(notes.encode("utf-8"))

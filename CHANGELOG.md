@@ -22,8 +22,9 @@ The latest published version is `v1.3.0`.
 
 ### Added
 
-- Direct terminal installation on Linux, macOS and Windows. The release commands pin the setup ZIP checksum. Agents can select a private directory and capture the installed version as JSON.
-- One offline setup ZIP for Windows, Linux and macOS. It selects and verifies the native binary, preserves existing installations and includes an example plan.
+- Mandatory detached ML-DSA-87 proof for v2 downloads. OpenSSL 3.5+ verifies the owner's signature against a pinned public key. An unsigned build manifest is not proof.
+- Direct terminal installation on Linux, macOS and Windows. Commands authenticate the exact build before download and check each ZIP before extraction. Agents can select a private directory and capture the installed version as JSON.
+- Offline verification of all thirteen assets with Python 3 before extraction. One setup ZIP selects and verifies the native binary, preserves existing installations and includes an example plan.
 - Native macOS and Windows arm64 support.
 - Five candidate binaries with a checksum manifest, build records, an SPDX 2.3 inventory and repeat builds on each runner.
 - Installation instructions in `docs/installation.md` and runnable examples in `docs/examples.md`.

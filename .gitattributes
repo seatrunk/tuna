@@ -3,6 +3,7 @@
 # Keep upstream checksums and distributed license texts byte-stable.
 third_party/yyjson/* text eol=lf
 packaging/licenses/* text eol=lf
+packaging/tuna-mldsa87.pub.pem text eol=lf
 LICENSE* text eol=lf
 THIRD_PARTY_NOTICES.md text eol=lf
 SHA256SUMS text eol=lf
